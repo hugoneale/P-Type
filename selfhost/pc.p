@@ -1326,14 +1326,14 @@ fn loadargs i:i64 nt:i64 sys:i64 pt:i64 !os
   rg = 0
   aj = 0
   for k i nt
-    isb = 0
+    isbit = 0
     if eq sys 0
       x = shr pt aj
-      isb = and x 1
+      isbit = and x 1
     else
       j = call findloc k
       if ge j 0
-        isb = call lget j 3
+        isbit = call lget j 3
       end
     end
     if ugt rg 5
@@ -1343,7 +1343,7 @@ fn loadargs i:i64 nt:i64 sys:i64 pt:i64 !os
     if ne sys 0
       r = call sysreg rg
     end
-    if ne isb 0
+    if ne isbit 0
       sl = call bufslot k
       call ldslot r sl
       rg = add rg 1

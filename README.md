@@ -230,7 +230,7 @@ Python reference toolchain produces the same bytes, so each checks the other.
 
 **In 1.0:** everything above. **Not yet:**
 - The self-hosted compiler reads core P-Type only: no compact form, structs, modules or sister
-  syntax yet, and no optimiser. The Python toolchain handles those.
+  syntax yet. The Python toolchain handles those.
 - Eight specialist extensions (hardware description, robotics, 3D, functional, embedded, physics,
   crypto, logic) are planned, not built.
 - No GPU back end, heap allocator or raw pointers. No formal proof of the verifier.

@@ -96,8 +96,8 @@ the kernel rewrites the saved interrupt frame (`iframe`, words 17 and 20) and `i
   still need the Python front end (`ppre.py`). Programs for `pc` are written in core P-Type.
 - No floats, narrow types, threads, function pointers, vectors, regions or dP.
 - x86-64 only (Linux programs or bare kernels). The AArch64 and RISC-V backends are still Python.
-- No optimiser. Every local lives in a stack slot, so code is simple and correct but slower
-  than the optimising Python backend (fib(35): 0.11 s).
+- Variables live in registers and loops are tight (see `docs/OPTIMISATION.md`), but nothing is inlined or
+  vectorised (fib(35): 0.09 s, 0.19 s before the register allocator).
 - Error messages are numbers plus a line, to keep the compiler small.
 
 The plan to close these gaps is to port `ppre`, `popt` and the backends to P-Type one at a

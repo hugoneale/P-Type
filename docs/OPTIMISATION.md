@@ -120,8 +120,24 @@ tuning. P-Type can win where the language knows more than C does:
 
 ## What this means for the self-hosted compiler
 
-`bootstrap/pc-x86_64` (the compiler written in P-Type) does no optimisation yet: every value
-lives in a stack slot. Programs it builds are correct and safe but slower than the Python
-backend's output. The fx demo still renders a full glass frame in about 0.25 s. Porting the
-register allocator and the two optimisations above into `pc.p` is the next step in making the
-self-hosted toolchain as fast as the reference one.
+`bootstrap/pc-x86_64` (the compiler written in P-Type) keeps variables in registers since December 2026. It still
+reads the program once and writes machine code as it goes, with a short first look over each function:
+
+- **Counting.** Every use of a name adds to its weight, eight times more for each loop around it, half for each `if`.
+  A buf has separate weights for its pointer, its length, and its length in elements of 2, 4 or 8 bytes.
+- **Registers.** The heaviest get `rbx` and `r12`-`r15`. A function that calls nothing also has `rsi`, `rdi` and `r8`-`r11`,
+  which cost no save and restore. The rest stay in stack slots.
+- **Constants.** A name that only ever holds one number, or one static buf, is that number: no register, no memory, and
+  the bounds check of a static buf compares with a constant. A check with a constant index is decided while compiling.
+- **Loops** test their condition again at the bottom, so a round has one jump.
+- **Checks** jump to a `ud2` after the function's code (one each, so a trap address still names its check); the usual path
+  has no taken jump.
+- **Division** by a constant is a multiply for numbers below 2^32, and any other division of two such numbers uses the
+  short divide instruction. Both keep the exact 64-bit result.
+
+Measured on NeOS: a full desktop frame in the simulator went from 137 ms to 50 ms with identical pictures, and the
+kernel image from 1.69 MB to 0.89 MB. `tests/test_selfhost.py` compares random programs built for this (many arguments,
+bufs, nested loops, constants) with the reference machine; `FUZZ=4000` runs 4000 of each kind.
+
+What is left: values are not kept in registers across a call in the six call-changed ones, small functions are not
+inlined, and there is no SIMD outside the `lib/fx.p` operations.

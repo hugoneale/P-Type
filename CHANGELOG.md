@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`pc` keeps variables in registers.** The self-hosted compiler counts how often each name is used, puts the heaviest in registers, treats
+  names that hold one number or one static as constants, tests loop conditions at the bottom, moves traps out of the way and divides by
+  constants with a multiply. NeOS draws a full frame in 50 ms instead of 137 ms, with identical pictures, and its image is half the size.
+  See `docs/OPTIMISATION.md`. The seed is rebuilt, the fixpoint holds and the reference toolchain gives the same bytes. New random tests for it
+  are in `tests/test_selfhost.py`. Code that waits for a device by counting rounds of a loop now waits a third as long: measure time instead.
+
 - **`pc`: programs with more than 512 statics.** The table of 2048 statics had a second one beside it (their kind) with 512 entries, so the
   513th stopped the compiler with an illegal instruction and no message. Both hold 2048 now; seed rebuilt, fixpoint holds.
 

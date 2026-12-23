@@ -3,8 +3,9 @@
 ## Unreleased
 
 - **`pc` keeps variables in registers.** The self-hosted compiler counts how often each name is used, puts the heaviest in registers, treats
-  names that hold one number or one static as constants, tests loop conditions at the bottom, moves traps out of the way and divides by
-  constants with a multiply. NeOS draws a full frame in 50 ms instead of 137 ms, with identical pictures, and its image is half the size.
+  names that hold one number or one static as constants, tests loop conditions at the bottom, moves traps out of the way, divides by
+  constants with a multiply and compiles short functions into the loops that call them. NeOS draws a full frame in 38 ms instead of 137 ms,
+  with identical pictures, and its image is 30 % smaller. `fx.p`'s `isqrt` starts at the number's highest digit and has no digit-dependent jump.
   See `docs/OPTIMISATION.md`. The seed is rebuilt, the fixpoint holds and the reference toolchain gives the same bytes. New random tests for it
   are in `tests/test_selfhost.py`. Code that waits for a device by counting rounds of a loop now waits a third as long: measure time instead.
 

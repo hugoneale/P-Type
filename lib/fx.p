@@ -100,25 +100,42 @@ fn iabs x:i64 -> i64
   ret r
 endfn
 
+; floor of the square root, one binary digit a round: starts at n's highest digit and has no jump that depends on a digit
 fn isqrt n:i64 -> i64
   r = 0
   if le n 0
     ret 0
   end
-  b = 0x4000000000000000
-  x = n
-  while gt b x
-    b = shr b 2
+  t = shr n 1
+  y = or n t
+  t = shr y 2
+  y = or y t
+  t = shr y 4
+  y = or y t
+  t = shr y 8
+  y = or y t
+  t = shr y 16
+  y = or y t
+  t = shr y 32
+  y = or y t
+  t = shr y 1
+  b = sub y t
+  t = and b 0x5555555555555555
+  if eq t 0
+    b = shr b 1
   end
+  x = n
   while ne b 0
     t = add r b
-    if uge x t
-      x = sub x t
-      r = shr r 1
-      r = add r b
-    else
-      r = shr r 1
-    end
+    y = sub x t
+    m = sar y 63
+    r = shr r 1
+    ; the digit is 1 (m = 0): take t away and set it; else (m = -1) leave both
+    t = and t m
+    x = add y t
+    m = xor m -1
+    t = and b m
+    r = add r t
     b = shr b 2
   end
   ret r

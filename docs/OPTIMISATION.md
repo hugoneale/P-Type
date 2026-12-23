@@ -125,19 +125,23 @@ reads the program once and writes machine code as it goes, with a short first lo
 
 - **Counting.** Every use of a name adds to its weight, eight times more for each loop around it, half for each `if`.
   A buf has separate weights for its pointer, its length, and its length in elements of 2, 4 or 8 bytes.
-- **Registers.** The heaviest get `rbx` and `r12`-`r15`. A function that calls nothing also has `rsi`, `rdi` and `r8`-`r11`,
+- **Short functions** (up to 24 statements inside a loop, 8 elsewhere, three deep, never one that calls itself) are compiled into
+  the code that calls them. A variable passed to a parameter that is never assigned is simply that variable, and a constant
+  argument is a constant inside.
+- **Registers.** Each name is needed from its first line to its last (or to the end of a loop that uses it), and names that are
+  not needed at the same time share a register. The heaviest get `rbx` and `r12`-`r15`. A function that calls nothing also has `rsi`, `rdi` and `r8`-`r11`,
   which cost no save and restore. The rest stay in stack slots.
 - **Constants.** A name that only ever holds one number, or one static buf, is that number: no register, no memory, and
   the bounds check of a static buf compares with a constant. A check with a constant index is decided while compiling.
 - **Loops** test their condition again at the bottom, so a round has one jump.
 - **Checks** jump to a `ud2` after the function's code (one each, so a trap address still names its check); the usual path
   has no taken jump.
+- **Instructions.** `popcnt` is the only one a 2003 processor may lack, and only programs that ask for it get it.
 - **Division** by a constant is a multiply for numbers below 2^32, and any other division of two such numbers uses the
   short divide instruction. Both keep the exact 64-bit result.
 
-Measured on NeOS: a full desktop frame in the simulator went from 137 ms to 50 ms with identical pictures, and the
-kernel image from 1.69 MB to 0.89 MB. `tests/test_selfhost.py` compares random programs built for this (many arguments,
+Measured on NeOS: a full desktop frame in the simulator went from 137 ms to 38 ms with identical pictures, and the
+kernel image from 1.69 MB to 1.20 MB. `tests/test_selfhost.py` compares random programs built for this (many arguments,
 bufs, nested loops, constants) with the reference machine; `FUZZ=4000` runs 4000 of each kind.
 
-What is left: values are not kept in registers across a call in the six call-changed ones, small functions are not
-inlined, and there is no SIMD outside the `lib/fx.p` operations.
+What is left: work that is the same in every round of a loop is not moved out of it, and there is no SIMD outside the `lib/fx.p` operations.

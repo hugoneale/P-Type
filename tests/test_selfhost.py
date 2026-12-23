@@ -264,7 +264,7 @@ for i in range(NF):
 LD = {'ld8': 1, 'ld16': 2, 'ld32': 4, 'ld64': 8}
 def gen_regs(rng):
     """Functions h (no calls) and g (calls h) over two statics and a buf argument, then f."""
-    def body(params, bufs, callee):
+    def body(params, bufs, callees, small_=False):
         ints, consts, out = [p for p in params], [], []
         n = [0]
         def val():
@@ -316,9 +316,9 @@ def gen_regs(rng):
                     if rng.random() < 0.3: out.append('%s  if eq %s 4\n%s    %s\n%s  end' % (pad, v, pad, rng.choice(['cont', 'break'] if depth == 0 else ['break']), pad))
                     block(ind + 1, depth + 1, rng.randrange(1, 4)); del ints[mark[0]:], consts[mark[1] + 1:]
                     out.append(pad + 'end')
-                elif k < 0.76 and callee and depth < 2:
+                elif k < 0.76 and callees and depth < 2:
                     v = rng.choice(ints)
-                    out.append('%s%s = call %s %s %s %s' % (pad, v, callee, rng.choice(bufs), val(), val()))
+                    out.append('%s%s = call %s %s %s %s' % (pad, v, rng.choice(callees), rng.choice(bufs), val(), val()))
                 elif k < 0.80:
                     a, src = rng.randrange(0, 8) * 8, rng.choice(['b', 'b1', 'b2'])
                     out.append('%ss = slice %s %d %d' % (pad, src, a, rng.choice([64, 72, 128 - a])))
@@ -326,14 +326,18 @@ def gen_regs(rng):
                 else:
                     v = rng.choice(ints)
                     out.append('%s%s = %s' % (pad, v, expr(OPS[:9] * 2 + OPS)))
-        block(1, 0, rng.randrange(6, 22))
+        if small_ and rng.random() < 0.5: out.append('  if %s %s %s\n    ret %s\n  end' % (rng.choice(CC), val(), val(), val()))
+        block(1, 0, rng.randrange(1, 4) if small_ else rng.randrange(6, 22))
         out.append('  x = xor %s %s' % (rng.choice(ints), rng.choice(ints)))
-        for v in ints: out.append('  x = mul x 31\n  x = add x %s' % v)
+        for v in ints[:2 if small_ else None]: out.append('  x = mul x 31\n  x = add x %s' % v)
         out.append('  ret x')
         return '\n'.join('  b%d = static S%d' % (i, i) for i in (1, 2)) + '\n  s = slice b 0 64\n' + '\n'.join(out)
     src = 'const KA 6\nconst KB -77\nconst KC 0x7fffffffff\nstatic S1 128\nstatic S2 128\n'
-    src += 'fn h b:buf p:i64 q:i64 -> i64\n' + body(['p', 'q'], ['b', 'b1', 'b2', 's'], None) + '\nendfn\n'
-    src += 'fn g p:i64 b:buf q:i64 -> i64\n' + body(['p', 'q'], ['b', 'b1', 'b2', 's'], 'h') + '\nendfn\n'
+    names = rng.sample(['m1', 'm2', 'm3'], 3)
+    for j, m in enumerate(names):    # short functions, compiled into their callers; they call each other
+        src += 'fn %s b:buf p:i64 q:i64 -> i64\n' % m + body(['p', 'q'], ['b', 'b1', 'b2', 's'], names[:j], True) + '\nendfn\n'
+    src += 'fn h b:buf p:i64 q:i64 -> i64\n' + body(['p', 'q'], ['b', 'b1', 'b2', 's'], names) + '\nendfn\n'
+    src += 'fn g p:i64 b:buf q:i64 -> i64\n' + body(['p', 'q'], ['b', 'b1', 'b2', 's'], ['h', 'h'] + names) + '\nendfn\n'
     src += 'fn f -> i64\n  b = static S1\n  c = static S2\n  x = call g 1 b 2\n  y = call h c x 5\n  z = call g y c x\n  x = mul x 7\n  x = add x y\n  x = xor x z\n'
     src += '  for i 0 16\n    v = ld64 b i\n    w = ld64 c i\n    x = mul x 33\n    x = add x v\n    x = xor x w\n  end\n  ret x\nendfn\n'
     return src

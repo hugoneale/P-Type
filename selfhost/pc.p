@@ -158,10 +158,30 @@ const VIDX 27
 const VDSP 28
 const VLEAF 29
 const VOV 30
+; inlining: the instance being looked at or compiled (0 the function itself), instances so far, time (one a line) for live ranges,
+; loops, ifs and block kinds around a line, first local a name may mean, depth, where `ret` puts its value, code position after a
+; last `ret`, pending jumps to the end, blocks and largest frame at the start
+const VCI 31
+const VINST 32
+const VTIME 33
+const VLOOPS 34
+const VIFS 35
+const VKINDS 36
+const VFLOOR 37
+const VLVL 38
+const VRETD 39
+const VRETAT 40
+const VNIRT 41
+const VBLK0 42
+const VMAXS 43
+; a function of at most INLMAX statements (a call counts as three) is compiled into the loops that call it, up to three deep; outside
+; loops only one of INLMIN statements, where a copy is about as long as a call
+const INLMAX 24
+const INLMIN 8
 ; capacities: 8 MiB of source, 8 MiB of code, 8000 functions, 16000 constants, 2000 statics, 64000 call sites
 static SRC 8388608
 static OUT 8388608
-static V 256
+static V 1024
 static TOK 256
 static FNT 786432
 static CON 262144
@@ -175,7 +195,12 @@ static NUMB 64
 static MKIND 2048
 ; register candidates of the current function, 32 words a name (see `prescan`); 4 words a slot: register + 1, shifted-length registers,
 ; constant flag, constant value; code positions of the function's out-of-line traps
-static CAND 65536
+static CAND 524288
+; the parameters' names of every function (offset and length, six a function), pending inline jumps, saved inline arguments, chosen registers
+static PAR 768000
+static IRT 65536
+static IAR 2048
+static PICK 196608
 static SLT 131072
 static TRP 131072
 
@@ -604,8 +629,9 @@ fn findloc i:i64 -> i64
   a = call tstart i
   n = call tlen i
   j = call vget VNLOC
+  lo = call vget VFLOOR
   r = -1
-  while ugt j 0
+  while ugt j lo
     j = sub j 1
     b = mul j 4
     o = ld64 l b
@@ -628,7 +654,7 @@ fn lget j:i64 f_:i64 -> i64
   ret r
 endfn
 
-fn declare a:i64 n:i64 ty:i64 -> i64 !os
+fn addloc a:i64 n:i64 s:i64 ty:i64 !os
   k = call vget VNLOC
   if uge k 2000
     call die 6
@@ -639,17 +665,28 @@ fn declare a:i64 n:i64 ty:i64 -> i64 !os
   b = add b 1
   st64 l b n
   b = add b 1
-  s = call vget VNSLOT
   st64 l b s
   b = add b 1
   st64 l b ty
+  k = add k 1
+  call vset VNLOC k
+endfn
+
+fn declare a:i64 n:i64 ty:i64 -> i64 !os
+  s = call vget VNSLOT
+  call addloc a n s ty
   ns = add s 1
   if ne ty 0
     ns = add s 2
   end
   call vset VNSLOT ns
-  k = add k 1
-  call vset VNLOC k
+  m = call vget VMAXS
+  if ugt ns m
+    if uge ns 4000
+      call die 6
+    end
+    call vset VMAXS ns
+  end
   call home a n ty s
   ret s
 endfn
@@ -1167,8 +1204,15 @@ fn bpush kind:i64 a:i64 -> i64 !os
   call bset k 2 a
   call bset k 3 0
   call bset k 5 0
+  ns = call vget VNSLOT
+  call bset k 12 ns
   k1 = add k 1
   call vset VNBLK k1
+  if uge kind 3
+    lp = call vget VLOOPS
+    lp = add lp 1
+    call vset VLOOPS lp
+  end
   ret k
 endfn
 
@@ -1333,6 +1377,83 @@ fn sigqualchk k:i64 np:i64 rt:i64 !os
   end
 endfn
 
+fn parset k:i64 np:i64 a:i64 n:i64
+  l = static PAR
+  b = mul k 6
+  b = add b np
+  b = mul b 2
+  st64 l b a
+  b = add b 1
+  st64 l b n
+endfn
+
+; statement of the last function (pass 1): count it and note which parameters are assigned (fields 10 and 9)
+fn body1 v:i64
+  k = call vget VNFN
+  k = sub k 1
+  nt = call vget VNTOK
+  c = call fget k 10
+  c = add c 1
+  op = v
+  t = -1
+  if ugt nt 2
+    x = call tv 1
+    if eq x K_ASSIGN
+      t = 0
+      op = call tv 2
+    end
+  end
+  if eq v K_FOR
+    t = 1
+  end
+  if eq op K_CALL
+    c = add c 2
+    ; a function that calls itself is never compiled in place
+    i = 1
+    if eq t 0
+      i = 3
+    end
+    if ult i nt
+      a = call tstart i
+      n = call tlen i
+      o = call fget k 0
+      m = call fget k 1
+      x = call same a n o m
+      if ne x 0
+        c = add c 1000
+      end
+    end
+  end
+  if eq v K_END
+    c = sub c 1
+  end
+  if eq op K_STATIC
+    c = sub c 1
+  end
+  if eq op K_IFRAME
+    c = add c 1000
+  end
+  call fset k 10 c
+  if ge t 0
+    a = call tstart t
+    n = call tlen t
+    np = call fget k 3
+    b = mul k 6
+    for p 0 np
+      o = call pget b 0
+      m = call pget b 1
+      x = call same a n o m
+      if ne x 0
+        y = shl 1 p
+        z = call fget k 9
+        z = or z y
+        call fset k 9 z
+      end
+      b = add b 1
+    end
+  end
+endfn
+
 fn sig1 !os
   s = static SRC
   nt = call vget VNTOK
@@ -1405,6 +1526,10 @@ fn sig1 !os
           end
           sl = add sl 1
         end
+        if ugt np 5
+          call die 26
+        end
+        call parset k np ta col
         np = add np 1
       end
     end
@@ -1419,6 +1544,10 @@ fn sig1 !os
   call fset k 5 rt
   call fset k 6 cp
   call fset k 7 sl
+  call fset k 9 0
+  call fset k 10 0
+  x = call vget VPOS
+  call fset k 11 x
   k = add k 1
   call vset VNFN k
 endfn
@@ -1505,7 +1634,9 @@ fn beginfn !os
   ns = popcnt um
   call vset VNLOC 0
   call vset VNSLOT ns
+  call vset VMAXS ns
   call vset VNTRP 0
+  call vset VINST 0
   call vset VNBLK 0
   call vset VLAST 0
   call vset VINFN 1
@@ -1642,7 +1773,9 @@ endfn
 ; ---------------------------------------------------------------- which variables live in registers
 ; A first look over the function counts how often each name is used, loops counting eight times a level. A row of CAND:
 ; 0 name offset, 1 length, 2 assignments as a number, 3 assignments as a buf, 4 / 5 its value when it is one constant or one static,
-; 8..13 weight as number, pointer, length, length >> 1, 2, 3; 16..21 the register + 1 each of these got.
+; 6 / 7 set when it is not; 8..13 weight as number, pointer, length, length >> 1, 2, 3; 16..21 the register + 1 each of these got;
+; 22 the inline instance the name belongs to, 23 the row + 1 of the caller's variable it stands for, 24 / 25 first and last line it is
+; needed (its live range), 26 / 27 the register + 1 an argument (and a buf's length) arrives in.
 fn cget j:i64 f_:i64 -> i64
   l = static CAND
   j = mul j 32
@@ -1661,6 +1794,7 @@ endfn
 fn findcand a:i64 n:i64 -> i64
   l = static CAND
   k = call vget VNCAND
+  ci = call vget VCI
   r = -1
   i = 0
   j = 0
@@ -1668,11 +1802,15 @@ fn findcand a:i64 n:i64 -> i64
     i1 = add i 1
     m = ld64 l i1
     if eq m n
-      o = ld64 l i
-      q = call same a n o m
-      if ne q 0
-        r = j
-        break
+      i1 = add i 22
+      m = ld64 l i1
+      if eq m ci
+        o = ld64 l i
+        q = call same a n o n
+        if ne q 0
+          r = j
+          break
+        end
       end
     end
     i = add i 32
@@ -1686,11 +1824,16 @@ fn newcand a:i64 n:i64 -> i64
   j = call findcand a n
   if lt j 0
     k = call vget VNCAND
-    if ult k 256
+    if ult k 2000
       j = k
       for i 0 32
         call cset j i 0
       end
+      t = call vget VCI
+      call cset j 22 t
+      t = call vget VTIME
+      call cset j 24 t
+      call cset j 25 t
       call cset j 0 a
       call cset j 1 n
       k = add k 1
@@ -1706,12 +1849,31 @@ fn cadd j:i64 f_:i64 x:i64
   call cset j f_ y
 endfn
 
-; token i is used w times: as an element access's buf when k >= 0 (element size 1 << k, index token i + 1), else as any value
-fn cuse i:i64 k:i64 w:i64 !os
+; row j is needed on the line being looked at
+fn ctouch j:i64
+  t = call vget VTIME
+  call cset j 25 t
+endfn
+
+; row of the variable token i means, through inline parameters; -1 when there is none
+fn candof i:i64 -> i64
   a = call tstart i
   n = call tlen i
   j = call findcand a n
   if ge j 0
+    x = call cget j 23
+    if ne x 0
+      j = sub x 1
+    end
+  end
+  ret j
+endfn
+
+; token i is used w times: as an element access's buf when k >= 0 (element size 1 << k, index token i + 1), else as any value
+fn cuse i:i64 k:i64 w:i64 !os
+  j = call candof i
+  if ge j 0
+    call ctouch j
     if lt k 0
       call cadd j 8 w
       call cadd j 9 w
@@ -1786,6 +1948,7 @@ fn cassign i:i64 v:i64 nt:i64 w:i64 !os
   end
   j = call newcand a n
   if ge j 0
+    call ctouch j
     f_ = add isbuf 2
     c = call cget j f_
     g = add isbuf 4
@@ -1815,35 +1978,194 @@ fn cassign i:i64 v:i64 nt:i64 w:i64 !os
   end
 endfn
 
+; the parameters of function fi become rows; each notes the register it arrives in
+fn scanparams fi:i64
+  np = call fget fi 3
+  pt = call fget fi 4
+  rg = 0
+  for p 0 np
+    b = mul fi 6
+    b = add b p
+    a = call pget b 0
+    n = call pget b 1
+    ty = shr pt p
+    ty = and ty 1
+    j = call newcand a n
+    if ge j 0
+      f_ = add ty 2
+      call cset j f_ 1
+      f_ = add ty 6
+      call cset j f_ 1
+      r = call argreg rg
+      r = add r 1
+      call cset j 26 r
+      if ne ty 0
+        g = add rg 1
+        r = call argreg g
+        r = add r 1
+        call cset j 27 r
+      end
+    end
+    rg = add rg ty
+    rg = add rg 1
+  end
+endfn
+
+fn pget b:i64 f_:i64 -> i64
+  l = static PAR
+  b = mul b 2
+  b = add b f_
+  r = ld64 l b
+  ret r
+endfn
+
 fn prescan !os
-  s = static SRC
   ln = call vget VLINE
   back = call tstart 0
   call vset VNCAND 0
-  nt = call vget VNTOK
-  for i 2 nt
-    col = call colon i
-    if ge col 0
-      ta = call tstart i
-      j = call newcand ta col
-      if ge j 0
-        ca = add ta col
-        ca = add ca 1
-        c = ld8 s ca
-        f_ = 2
-        if eq c 98
-          f_ = 3
+  call vset VCI 0
+  call vset VINST 0
+  call vset VTIME 0
+  call vset VLOOPS 0
+  call vset VIFS 0
+  call vset VKINDS 0
+  call vset VLVL 0
+  call vset VLEAF 1
+  fi = call vget VCURFN
+  call scanparams fi
+  call scanbody
+  call vset VPOS back
+  ln = sub ln 1
+  call vset VLINE ln
+  ok = call nextline
+endfn
+
+; 1 when a call of function fi is compiled in place
+fn inlines fi:i64 -> i64
+  r = 0
+  lv = call vget VLVL
+  if ult lv 3
+    n = call fget fi 10
+    m = INLMIN
+    lp = call vget VLOOPS
+    if ne lp 0
+      m = INLMAX
+    end
+    if ne n 0
+      if ule n m
+        fk = call fget fi 8
+        if eq fk 0
+          r = 1
         end
-        call cset j f_ 1
-        f_ = add f_ 4
-        call cset j f_ 1
       end
     end
   end
-  leaf = 1
-  loops = 0
-  ifs = 0
-  kinds = 0
+  ret r
+endfn
+
+; the call at token i of function fi, compiled in place: its names become rows of a new instance. An argument that is a variable
+; and a parameter that is never assigned are the same thing.
+fn scaninline i:i64 fi:i64 w:i64 !os
+  np = call fget fi 3
+  pt = call fget fi 4
+  re = call fget fi 9
+  me = call vget VCI
+  new = call vget VINST
+  new = add new 1
+  call vset VINST new
+  for p 0 np
+    b = mul fi 6
+    b = add b p
+    a = call pget b 0
+    n = call pget b 1
+    ty = shr pt p
+    ty = and ty 1
+    x = shr re p
+    x = and x 1
+    t = add i p
+    t = add t 1
+    q = call candof t
+    call cuse t -1 1
+    if ne x 0
+      call vset VCI new
+      j = call newcand a n
+      call vset VCI me
+      if ge j 0
+        f_ = add ty 2
+        call cset j f_ 1
+        f_ = add ty 6
+        call cset j f_ 1
+        call cadd j 8 w
+        call cadd j 9 w
+        call cadd j 10 w
+      end
+    else
+      con = 0
+      v = 0
+      if lt q 0
+        if eq ty 0
+          con = call isnum t
+          if eq con 0
+            c = call findcon t
+            if ge c 0
+              con = 1
+            end
+          end
+          if ne con 0
+            v = call cval t
+          end
+        end
+      end
+      x = add q con
+      if ge x 0
+        call vset VCI new
+        j = call newcand a n
+        call vset VCI me
+        if ge j 0
+          if ne con 0
+            call cset j 2 1
+            call cset j 4 v
+          else
+            x = add q 1
+            call cset j 23 x
+          end
+        end
+      end
+    end
+  end
+  ps = call vget VPOS
+  ln = call vget VLINE
+  lv = call vget VLVL
+  x = add lv 1
+  call vset VLVL x
+  call vset VCI new
+  x = call fget fi 11
+  call vset VPOS x
+  call scanbody
+  call vset VPOS ps
+  call vset VLINE ln
+  call vset VLVL lv
+  call vset VCI me
+endfn
+
+; a loop that began at time t0 ends now: what was there before it and is used in it is needed until here
+fn loopend t0:i64
+  k = call vget VNCAND
+  t = call vget VTIME
+  for j 0 k
+    x = call cget j 24
+    if le x t0
+      x = call cget j 25
+      if ge x t0
+        call cset j 25 t
+      end
+    end
+  end
+endfn
+
+; the lines up to `endfn`
+fn scanbody !os
+  t0 = call vget VTIME
   loop
     ok = call nextline
     if eq ok 0
@@ -1853,12 +2175,32 @@ fn prescan !os
     if eq nt 0
       cont
     end
+    t = call vget VTIME
+    t = add t 1
+    call vset VTIME t
     v = call tv 0
     if eq v K_ENDFN
       break
     end
     if eq v K_FN
       break
+    end
+    if eq v K_END
+      kd = call vget VKINDS
+      x = and kd 1
+      kd = shr kd 1
+      call vset VKINDS kd
+      if ne x 0
+        x = call vget VLOOPS
+        x = sub x 1
+        call vset VLOOPS x
+        break
+      else
+        x = call vget VIFS
+        x = sub x 1
+        call vset VIFS x
+      end
+      cont
     end
     lp = 0
     if eq v K_LOOP
@@ -1870,98 +2212,136 @@ fn prescan !os
     if eq v K_FOR
       lp = 1
     end
-    w = call useweight loops ifs
     if ne lp 0
-      kinds = shl kinds 1
-      kinds = or kinds 1
-      loops = add loops 1
+      w = call useweight
       if eq v K_FOR
         if ge nt 4
           call cassign 1 v 0 w
           call cuse 2 -1 w
-          w = call useweight loops ifs
+        end
+      end
+      x = call vget VKINDS
+      x = shl x 1
+      x = or x 1
+      call vset VKINDS x
+      x = call vget VLOOPS
+      x = add x 1
+      call vset VLOOPS x
+      w = call useweight
+      if eq v K_FOR
+        if ge nt 4
           call cuse 1 -1 w
           call cuse 1 -1 w
           call cuse 3 -1 w
         end
-        cont
       end
-      w = call useweight loops ifs
-    end
-    if eq v K_IF
-      kinds = shl kinds 1
-      ifs = add ifs 1
-    end
-    if eq v K_END
-      x = and kinds 1
-      kinds = shr kinds 1
-      if ne x 0
-        loops = sub loops 1
-      else
-        ifs = sub ifs 1
+      if eq v K_WHILE
+        if ge nt 4
+          call cuse 2 -1 w
+          call cuse 3 -1 w
+        end
       end
+      call scanbody
+      call loopend t
       cont
     end
-    i = 1
-    op = v
-    asg = 0
-    if ugt nt 2
-      v1 = call tv 1
-      if eq v1 K_ASSIGN
-        asg = 1
-        op = call tv 2
-        i = 3
-        if eq nt 3
-          i = 2
+    if eq v K_IF
+      x = call vget VKINDS
+      x = shl x 1
+      call vset VKINDS x
+      x = call vget VIFS
+      x = add x 1
+      call vset VIFS x
+    end
+    call scanline v nt
+  end
+endfn
+
+; one statement that is not a loop
+fn scanline v:i64 nt:i64 !os
+  w = call useweight
+  i = 1
+  op = v
+  asg = 0
+  if ugt nt 2
+    v1 = call tv 1
+    if eq v1 K_ASSIGN
+      asg = 1
+      op = call tv 2
+      i = 3
+      if eq nt 3
+        i = 2
+      end
+    end
+  end
+  if eq op K_CALL
+    a = call tstart i
+    n = call tlen i
+    fi = call findfn a n
+    if ge fi 0
+      np = call fget fi 3
+      x = add i np
+      x = add x 1
+      if eq x nt
+        x = call inlines fi
+        if ne x 0
+          d = -1
+          if ne asg 0
+            call cassign 0 K_CALL nt w
+            d = call candof 0
+          end
+          call scaninline i fi w
+          t = call vget VTIME
+          t = add t 1
+          call vset VTIME t
+          if ge d 0
+            call ctouch d
+          end
+          ret
         end
       end
     end
-    if eq op K_CALL
-      leaf = 0
+    call vset VLEAF 0
+    i = add i 1
+  end
+  if eq op K_SYSCALL
+    call vset VLEAF 0
+  end
+  if eq op K_INT
+    call vset VLEAF 0
+  end
+  if eq op K_STATIC
+    i = nt
+  end
+  if eq op K_MMIO
+    i = nt
+  end
+  k = call wshift op
+  acc = k
+  if eq op K_LD8
+    acc = 4
+  end
+  if eq op K_ST8
+    acc = 4
+  end
+  if ne acc 0
+    if ult i nt
+      call cuse i k w
       i = add i 1
-    end
-    if eq op K_SYSCALL
-      leaf = 0
-    end
-    if eq op K_INT
-      leaf = 0
-    end
-    if eq op K_STATIC
-      i = nt
-    end
-    if eq op K_MMIO
-      i = nt
-    end
-    k = call wshift op
-    acc = k
-    if eq op K_LD8
-      acc = 4
-    end
-    if eq op K_ST8
-      acc = 4
-    end
-    if ne acc 0
-      if ult i nt
-        call cuse i k w
-        i = add i 1
-      end
-    end
-    while ult i nt
-      call cuse i -1 w
-      i = add i 1
-    end
-    if ne asg 0
-      call cassign 0 op nt w
     end
   end
-  call vset VLEAF leaf
-  call vset VPOS back
-  ln = sub ln 1
-  call vset VLINE ln
-  ok = call nextline
+  while ult i nt
+    call cuse i -1 w
+    i = add i 1
+  end
+  if ne asg 0
+    call cassign 0 op nt w
+  end
 endfn
 
-fn useweight loops:i64 ifs:i64 -> i64
+fn useweight -> i64
+  loops = call vget VLOOPS
+  ifs = call vget VIFS
   if ugt loops 4
     loops = 4
   end
@@ -2004,71 +2384,184 @@ fn poolreg j:i64 -> i64
   ret r
 endfn
 
+; Registers for the heaviest rows first. Two rows can share a register when their live ranges do not meet.
+; PICK: the candidates (row * 8 + role, weight), and from word 16384 what was given out (register, first, last).
 fn pickregs fk:i64
+  l = static PICK
   k = call vget VNCAND
-  leaf = call vget VLEAF
-  um = 0
-  p = 6
-  if ne leaf 0
-    p = 0
-  end
-  while ult p 11
-    best = 11
-    if ult p 6
-      best = 3
-    end
-    if ne fk 0
-      best = 3
-    end
-    bj = -1
-    bf = 0
-    for j 0 k
-      for f_ 0 6
-        g = add f_ 8
-        w = call cget j g
-        if gt w best
-          g = add f_ 16
-          x = call cget j g
-          bufp = 0
-          if ne f_ 0
-            bufp = 1
-          end
-          g = add bufp 2
-          y = call cget j g
-          if eq y 0
-            x = 1
-          end
-          ; a name that only ever holds one constant needs no register
-          g = add bufp 6
-          y = call cget j g
-          if eq y 0
-            x = 1
-          end
-          if eq x 0
-            best = w
-            bj = j
-            bf = f_
+  nc = 0
+  for j 0 k
+    for f_ 0 6
+      g = add f_ 8
+      w = call cget j g
+      if gt w 3
+        bufp = 0
+        if ne f_ 0
+          bufp = 1
+        end
+        ; not a variable of this kind, or one that only ever holds one constant: no register
+        g = add bufp 2
+        y = call cget j g
+        g = add bufp 6
+        x = call cget j g
+        if ne y 0
+          if ne x 0
+            if ult nc 8000
+              g = mul nc 2
+              x = mul j 8
+              x = add x f_
+              st64 l g x
+              g = add g 1
+              st64 l g w
+              nc = add nc 1
+            end
           end
         end
       end
     end
-    if lt bj 0
+  end
+  um = 0
+  ng = 0
+  while ult ng 2600
+    ; the heaviest candidate left
+    best = 0
+    bi = 0
+    for i 0 nc
+      g = mul i 2
+      g = add g 1
+      w = ld64 l g
+      if ugt w best
+        best = w
+        bi = g
+      end
+    end
+    if eq best 0
       break
     end
-    r = call poolreg p
-    g = add bf 16
-    x = add r 1
-    call cset bj g x
-    if uge p 6
-      x = shl 1 r
-      um = or um x
+    st64 l bi 0
+    bi = sub bi 1
+    x = ld64 l bi
+    r = call pickreg x best um ng
+    if ge r 0
+      j = shr x 3
+      f_ = and x 7
+      g = add f_ 16
+      y = add r 1
+      call cset j g y
+      g = mul ng 3
+      g = add g 16384
+      st64 l g r
+      g = add g 1
+      y = call cget j 24
+      st64 l g y
+      g = add g 1
+      y = call cget j 25
+      st64 l g y
+      ng = add ng 1
+      y = call keepsreg r
+      if ne y 0
+        y = shl 1 r
+        um = or um y
+      end
     end
-    p = add p 1
   end
   if ne fk 0
     um = 0
   end
   call vset VUMASK um
+endfn
+
+; 1 when a function must hand register r back unchanged
+fn keepsreg r:i64 -> i64
+  x = 0
+  if eq r 3
+    x = 1
+  end
+  if ge r 12
+    x = 1
+  end
+  ret x
+endfn
+
+; a register for candidate x (row * 8 + role) of weight w, or -1; um the callee-saved ones already in use, ng the number given out
+fn pickreg x:i64 w:i64 um:i64 ng:i64 -> i64
+  j = shr x 3
+  f_ = and x 7
+  a = call cget j 24
+  b = call cget j 25
+  leaf = call vget VLEAF
+  r = -1
+  p = 6
+  if ne leaf 0
+    p = -1
+  end
+  while lt p 11
+    own = 0
+    c = 0
+    if lt p 0
+      if le f_ 2
+        g = add f_ 25
+        if eq f_ 0
+          g = 26
+        end
+        own = call cget j g
+      end
+      c = sub own 1
+      if le c 2
+        own = 0
+      end
+    else
+      c = call poolreg p
+      own = 1
+    end
+    if ne own 0
+      y = call regfree c a b ng
+      if ne y 0
+        ; a register that has to be saved and restored must be worth it
+        y = call keepsreg c
+        z = shr um c
+        z = and z 1
+        z = xor z 1
+        y = and y z
+        if ne y 0
+          if ugt w 11
+            r = c
+          end
+        else
+          r = c
+        end
+      end
+    end
+    if ge r 0
+      break
+    end
+    p = add p 1
+  end
+  ret r
+endfn
+
+; 1 when register c is free from time a to time b
+fn regfree c:i64 a:i64 b:i64 ng:i64 -> i64
+  l = static PICK
+  r = 1
+  g = 16384
+  for i 0 ng
+    x = ld64 l g
+    if eq x c
+      f = add g 1
+      y = ld64 l f
+      f = add g 2
+      z = ld64 l f
+      if le y b
+        if ge z a
+          r = 0
+          break
+        end
+      end
+    end
+    g = add g 3
+  end
+  ret r
 endfn
 
 fn stget j:i64 f_:i64 -> i64
@@ -2197,7 +2690,7 @@ fn endfn_ !os
     call emitret
   end
   call traps
-  ns = call vget VNSLOT
+  ns = call vget VMAXS
   sz = mul ns 8
   sz = add sz 15
   sz = and sz -16
@@ -2249,8 +2742,8 @@ fn loadargs i:i64 nt:i64 sys:i64 pt:i64 !os
   end
 endfn
 
-; call at token i (the callee name); returns callee index
-fn docall i:i64 -> i64 !os
+; the function a call at token i (the callee's name) means, with its arguments and rights checked
+fn callee i:i64 -> i64 !os
   nt = call vget VNTOK
   a = call tstart i
   n = call tlen i
@@ -2275,13 +2768,247 @@ fn docall i:i64 -> i64 !os
   if ne x ccap
     call die 43
   end
-  pt = call fget fi 4
-  call loadargs i1 nt 0 pt
-  call e1 232
-  h = call here
-  call addcfx h fi
-  call e4 0
   ret fi
+endfn
+
+; call at token i; its value goes to token 0's variable when asg is 1
+fn docall i:i64 asg:i64 !os
+  fi = call callee i
+  if ne asg 0
+    rt = call fget fi 5
+    if eq rt 0
+      call die 50
+    end
+  end
+  x = call inlines fi
+  if ne x 0
+    call inline i fi asg
+  else
+    nt = call vget VNTOK
+    pt = call fget fi 4
+    i1 = add i 1
+    call loadargs i1 nt 0 pt
+    call e1 232
+    h = call here
+    call addcfx h fi
+    call e4 0
+    if ne asg 0
+      d = call target 0 0
+      call stslot 0 d
+    end
+  end
+endfn
+
+; the pending jumps nr .. k - 1 go to h
+fn patchir nr:i64 k:i64 h:i64
+  l = static IRT
+  while ugt k nr
+    k = sub k 1
+    at = ld64 l k
+    call patch at h
+  end
+endfn
+
+fn iaget k:i64 -> i64
+  l = static IAR
+  r = ld64 l k
+  ret r
+endfn
+
+fn iaset k:i64 x:i64
+  l = static IAR
+  st64 l k x
+endfn
+
+; compile the call in place: the arguments (kind, value, slot) are looked up first, then the body is read again from the source with
+; the parameters as names of its own; `ret` stores the value and jumps to the end
+fn inline i:i64 fi:i64 asg:i64 !os
+  np = call fget fi 3
+  pt = call fget fi 4
+  re = call fget fi 9
+  lv = call vget VLVL
+  ab = mul lv 32
+  for p 0 np
+    t = add i p
+    t = add t 1
+    ty = shr pt p
+    ty = and ty 1
+    k = 3
+    x = -1
+    sl = -1
+    if ne ty 0
+      sl = call bufslot t
+    else
+      k = call opk t
+      x = call vget VOV
+      j = call findloc t
+      if ge j 0
+        sl = call lget j 2
+      end
+    end
+    b = mul p 3
+    b = add b ab
+    call iaset b k
+    b = add b 1
+    call iaset b x
+    b = add b 1
+    call iaset b sl
+  end
+  d = -1
+  if ne asg 0
+    d = call target 0 0
+  end
+  b = add ab 18
+  for c 0 9
+    x = call inlcell c
+    y = call vget x
+    call iaset b y
+    b = add b 1
+  end
+  new = call vget VINST
+  new = add new 1
+  call vset VINST new
+  call vset VCI new
+  nl = call vget VNLOC
+  ns = call vget VNSLOT
+  nr = call vget VNIRT
+  for p 0 np
+    b = mul fi 6
+    b = add b p
+    a = call pget b 0
+    n = call pget b 1
+    ty = shr pt p
+    ty = and ty 1
+    b = mul p 3
+    b = add b ab
+    k = call iaget b
+    b = add b 1
+    x = call iaget b
+    b = add b 1
+    sl = call iaget b
+    c = shr re p
+    c = and c 1
+    if lt sl 0
+      c = 1
+    end
+    if eq c 0
+      call addloc a n sl ty
+    else
+      s = call declare a n ty
+      if eq ty 0
+        call setslot s k x
+      else
+        call ldslot 0 sl
+        call stslot 0 s
+        s = add s 1
+        sl = add sl 1
+        call ldslot 0 sl
+        call stslot 0 s
+      end
+    end
+  end
+  lv = add lv 1
+  call vset VLVL lv
+  call vset VFLOOR nl
+  call vset VRETD d
+  call vset VCURFN fi
+  call vset VRETAT -1
+  x = call vget VNBLK
+  call vset VBLK0 x
+  x = call fget fi 11
+  call vset VPOS x
+  loop
+    ok = call nextline
+    if eq ok 0
+      break
+    end
+    nt = call vget VNTOK
+    if eq nt 0
+      cont
+    end
+    v = call tv 0
+    if eq v K_ENDFN
+      break
+    end
+    call stmt
+  end
+  ; the last `ret` needs no jump
+  h = call here
+  x = call vget VRETAT
+  k = call vget VNIRT
+  if eq x h
+    h = sub h 5
+    call vset VCODE h
+    k = sub k 1
+  end
+  call patchir nr k h
+  call vset VNIRT nr
+  b = add ab 18
+  for c 0 9
+    x = call inlcell c
+    y = call iaget b
+    call vset x y
+    b = add b 1
+  end
+  call vset VNLOC nl
+  call vset VNSLOT ns
+endfn
+
+; the cells an inline call puts back
+fn inlcell c:i64 -> i64
+  r = VPOS
+  if eq c 1
+    r = VLINE
+  end
+  if eq c 2
+    r = VFLOOR
+  end
+  if eq c 3
+    r = VCI
+  end
+  if eq c 4
+    r = VRETD
+  end
+  if eq c 5
+    r = VRETAT
+  end
+  if eq c 6
+    r = VCURFN
+  end
+  if eq c 7
+    r = VBLK0
+  end
+  if eq c 8
+    r = VLVL
+  end
+  ret r
+endfn
+
+; `ret` inside a call compiled in place
+fn inlineret nt:i64 !os
+  if eq nt 2
+    k = call opk 1
+    x = call vget VOV
+    d = call vget VRETD
+    if ge d 0
+      call setslot d k x
+    end
+  end
+  p = call jmpnear
+  k = call vget VNIRT
+  if uge k 8000
+    call die 13
+  end
+  l = static IRT
+  st64 l k p
+  k = add k 1
+  call vset VNIRT k
+  a = call vget VBLK0
+  b = call vget VNBLK
+  if eq a b
+    h = call here
+    call vset VRETAT h
+  end
 endfn
 
 fn needcap pv:i64 !os
@@ -3445,13 +4172,7 @@ fn assign !os
   v = call tv 2
   done = 0
   if eq v K_CALL
-    fi = call docall 3
-    rt = call fget fi 5
-    if eq rt 0
-      call die 50
-    end
-    d = call target 0 0
-    call stslot 0 d
+    call docall 3 1
     done = 1
   end
   if eq v K_SYSCALL
@@ -3688,6 +4409,9 @@ fn blockend !os
     call patch a h
   end
   if uge kind 3
+    lp = call vget VLOOPS
+    lp = sub lp 1
+    call vset VLOOPS lp
     if eq kind 4
       sl = call bget k 3
       st_ = call bget k 4
@@ -3724,6 +4448,8 @@ fn blockend !os
   end
   nl = call bget k 1
   call vset VNLOC nl
+  ns = call bget k 12
+  call vset VNSLOT ns
   call vset VNBLK k
 endfn
 
@@ -3747,13 +4473,20 @@ fn stmt !os
         if eq rt 0
           call die 61
         end
-        call opnd 1 0
       else
         if ne rt 0
           call die 62
         end
       end
-      call emitret
+      lv = call vget VLVL
+      if ne lv 0
+        call inlineret nt
+      else
+        if eq nt 2
+          call opnd 1 0
+        end
+        call emitret
+      end
       last = 1
       h = 1
     end
@@ -3797,6 +4530,8 @@ fn stmt !os
       call bset k 2 p
       nl = call bget k 1
       call vset VNLOC nl
+      ns = call bget k 12
+      call vset VNSLOT ns
       h = 1
     end
   end
@@ -3903,7 +4638,7 @@ fn stmt !os
   end
   if eq h 0
     if eq v K_CALL
-      fi = call docall 1
+      call docall 1 0
       h = 1
     end
   end
@@ -4058,6 +4793,7 @@ endfn
 
 fn pass1 !os
   call rewind
+  infn = 0
   loop
     ok = call nextline
     if eq ok 0
@@ -4068,8 +4804,17 @@ fn pass1 !os
       cont
     end
     v = call tv 0
+    if eq infn 1
+      if ne v K_ENDFN
+        call body1 v
+      end
+    end
     if eq v K_FN
       call sig1
+      infn = 1
+    end
+    if eq v K_ENDFN
+      infn = 0
     end
     if eq v K_CONST
       call const1

@@ -148,21 +148,61 @@ const VBARE 19
 const VCBASE 20
 const VDBASE 21
 const VUSER 22
+; register allocation: callee-saved registers in use, candidate rows, pending traps, the last address (base, index, disp), 1 while the
+; function makes no calls, value of the last classified operand
+const VUMASK 23
+const VNCAND 24
+const VNTRP 25
+const VBAS 26
+const VIDX 27
+const VDSP 28
+const VLEAF 29
+const VOV 30
+; inlining: the instance being looked at or compiled (0 the function itself), instances so far, time (one a line) for live ranges,
+; loops, ifs and block kinds around a line, first local a name may mean, depth, where `ret` puts its value, code position after a
+; last `ret`, pending jumps to the end, blocks and largest frame at the start
+const VCI 31
+const VINST 32
+const VTIME 33
+const VLOOPS 34
+const VIFS 35
+const VKINDS 36
+const VFLOOR 37
+const VLVL 38
+const VRETD 39
+const VRETAT 40
+const VNIRT 41
+const VBLK0 42
+const VMAXS 43
+; a function of at most INLMAX statements (a call counts as three) is compiled into the loops that call it, up to three deep; outside
+; loops only one of INLMIN statements, where a copy is about as long as a call
+const INLMAX 24
+const INLMIN 8
 ; capacities: 8 MiB of source, 8 MiB of code, 8000 functions, 16000 constants, 2000 statics, 64000 call sites
 static SRC 8388608
 static OUT 8388608
-static V 256
+static V 1024
 static TOK 256
 static FNT 786432
 static CON 262144
 static STA 65536
 static LOC 32768
-static BLK 12288
+static BLK 32768
 static BRK 262144
 static CFX 1048576
 static CAP 1024
 static NUMB 64
-static MKIND 512
+static MKIND 2048
+; register candidates of the current function, 32 words a name (see `prescan`); 4 words a slot: register + 1, shifted-length registers,
+; constant flag, constant value; code positions of the function's out-of-line traps
+static CAND 524288
+; the parameters' names of every function (offset and length, six a function), pending inline jumps, saved inline arguments, chosen registers
+static PAR 768000
+static IRT 65536
+static IAR 2048
+static PICK 196608
+static SLT 131072
+static TRP 131072
 
 ; ---------------------------------------------------------------- cells, errors
 fn vget k:i64 -> i64
@@ -589,8 +629,9 @@ fn findloc i:i64 -> i64
   a = call tstart i
   n = call tlen i
   j = call vget VNLOC
+  lo = call vget VFLOOR
   r = -1
-  while ugt j 0
+  while ugt j lo
     j = sub j 1
     b = mul j 4
     o = ld64 l b
@@ -613,7 +654,7 @@ fn lget j:i64 f_:i64 -> i64
   ret r
 endfn
 
-fn declare a:i64 n:i64 ty:i64 -> i64 !os
+fn addloc a:i64 n:i64 s:i64 ty:i64 !os
   k = call vget VNLOC
   if uge k 2000
     call die 6
@@ -624,17 +665,29 @@ fn declare a:i64 n:i64 ty:i64 -> i64 !os
   b = add b 1
   st64 l b n
   b = add b 1
-  s = call vget VNSLOT
   st64 l b s
   b = add b 1
   st64 l b ty
+  k = add k 1
+  call vset VNLOC k
+endfn
+
+fn declare a:i64 n:i64 ty:i64 -> i64 !os
+  s = call vget VNSLOT
+  call addloc a n s ty
   ns = add s 1
   if ne ty 0
     ns = add s 2
   end
   call vset VNSLOT ns
-  k = add k 1
-  call vset VNLOC k
+  m = call vget VMAXS
+  if ugt ns m
+    if uge ns 4000
+      call die 6
+    end
+    call vset VMAXS ns
+  end
+  call home a n ty s
   ret s
 endfn
 
@@ -723,7 +776,7 @@ fn here -> i64
   ret r
 endfn
 
-; mov reg, [rbp - 8*(slot+1)]   (op 0x8B load, 0x89 store)
+; OP reg, [rbp - 8*(slot+1)]   (op 0x8B load, 0x89 store, 0x03 add ...)
 fn slotop op:i64 reg:i64 slot:i64
   rx = 72
   if uge reg 8
@@ -731,49 +784,278 @@ fn slotop op:i64 reg:i64 slot:i64
   end
   call e1 rx
   call e1 op
+  call slotrm reg slot
+endfn
+
+fn slotrm reg:i64 slot:i64
   r7 = and reg 7
   m = shl r7 3
-  m = or m 133
-  call e1 m
   d = add slot 1
   d = mul d -8
-  call e4 d
+  if lt slot 16
+    m = or m 69
+    call e1 m
+    call e1 d
+  else
+    m = or m 133
+    call e1 m
+    call e4 d
+  end
+endfn
+
+; OP rm, reg   both registers (op 0x01 add, 0x29 sub, 0x39 cmp, 0x85 test, 0x89 mov ...)
+fn rrop op:i64 rm:i64 reg:i64
+  rx = shr reg 3
+  rx = mul rx 4
+  h = shr rm 3
+  rx = add rx h
+  rx = add rx 72
+  call e1 rx
+  call e1 op
+  call rrmod rm reg
+endfn
+
+fn rrmod rm:i64 reg:i64
+  m = and reg 7
+  m = mul m 8
+  h = and rm 7
+  m = add m h
+  m = add m 192
+  call e1 m
+endfn
+
+fn movrr d:i64 a:i64
+  if ne d a
+    call rrop 137 d a
+  end
+endfn
+
+; 1 when x is a sign-extended 32-bit value
+fn fits32 x:i64 -> i64
+  y = shl x 32
+  y = sar y 32
+  r = 0
+  if eq x y
+    r = 1
+  end
+  ret r
+endfn
+
+; OP reg, imm   (ext 0 add, 1 or, 4 and, 5 sub, 6 xor, 7 cmp); x fits in 32 bits
+fn riop ext:i64 reg:i64 x:i64
+  rx = shr reg 3
+  rx = add rx 72
+  call e1 rx
+  y = add x 128
+  if ult y 256
+    call e1 131
+    call rrmod reg ext
+    call e1 x
+  else
+    call e1 129
+    call rrmod reg ext
+    call e4 x
+  end
+endfn
+
+; shift or rotate reg by a constant   (ext 0 rol, 1 ror, 4 shl, 5 shr, 7 sar)
+fn shiftimm ext:i64 reg:i64 n:i64
+  n = and n 63
+  if ne n 0
+    rx = shr reg 3
+    rx = add rx 72
+    call e1 rx
+    call e1 193
+    call rrmod reg ext
+    call e1 n
+  end
+endfn
+
+; what a slot is: f_ 0 its register + 1, 1 registers + 1 holding length >> 1, 2, 3 (one byte each), 2 constant flag, 3 constant value
+fn sget slot:i64 f_:i64 -> i64
+  l = static SLT
+  i = mul slot 4
+  i = add i f_
+  r = ld64 l i
+  ret r
+endfn
+
+fn sset slot:i64 f_:i64 x:i64
+  l = static SLT
+  i = mul slot 4
+  i = add i f_
+  st64 l i x
 endfn
 
 fn ldslot reg:i64 slot:i64
-  call slotop 139 reg slot
+  c = call sget slot 2
+  if ne c 0
+    x = call sget slot 3
+    call ldimm reg x
+  else
+    h = call sget slot 0
+    if ne h 0
+      h = sub h 1
+      call movrr reg h
+    else
+      call slotop 139 reg slot
+    end
+  end
 endfn
 
 fn stslot reg:i64 slot:i64
-  call slotop 137 reg slot
+  c = call sget slot 2
+  if eq c 0
+    h = call sget slot 0
+    if ne h 0
+      h = sub h 1
+      call movrr h reg
+    else
+      call slotop 137 reg slot
+    end
+    call derive reg slot
+  end
+endfn
+
+; a buf's length was just written from reg: refresh the registers that hold it shifted (element counts)
+fn derive reg:i64 slot:i64
+  d = call sget slot 1
+  if ne d 0
+    for k 1 4
+      n = sub k 1
+      n = mul n 8
+      p = shr d n
+      p = and p 255
+      if ne p 0
+        p = sub p 1
+        call movrr p reg
+        call shiftimm 5 p k
+      end
+    end
+  end
 endfn
 
 fn ldimm reg:i64 x:i64
-  rx = 72
-  if uge reg 8
-    rx = 73
-  end
-  call e1 rx
+  h = shr reg 3
   r7 = and reg 7
-  r7 = or r7 184
-  call e1 r7
-  call e8 x
+  hi = shr x 32
+  if eq x 0
+    if ne h 0
+      call e1 69
+    end
+    call e1 49
+    call rrmod reg reg
+  else
+    if eq hi 0
+      if ne h 0
+        call e1 65
+      end
+      op = add r7 184
+      call e1 op
+      call e4 x
+    else
+      rx = add h 72
+      call e1 rx
+      f = call fits32 x
+      if ne f 0
+        call e1 199
+        call rrmod reg 0
+        call e4 x
+      else
+        op = add r7 184
+        call e1 op
+        call e8 x
+      end
+    end
+  end
 endfn
 
-; integer operand token i -> register
-fn opnd i:i64 reg:i64 !os
+; integer operand token i: 0 a constant, 1 in a register, 2 in a slot; VOV holds the value, register or slot
+fn opk i:i64 -> i64 !os
   j = call findloc i
+  r = 0
+  x = 0
   if ge j 0
     t = call lget j 3
     if ne t 0
       call die 10
     end
     s = call lget j 2
-    call ldslot reg s
+    c = call sget s 2
+    if ne c 0
+      x = call sget s 3
+    else
+      x = call sget s 0
+      r = 1
+      if eq x 0
+        r = 2
+        x = s
+      else
+        x = sub x 1
+      end
+    end
+    call vset VOV x
   else
     x = call cval i
+    call vset VOV x
+  end
+  ret r
+endfn
+
+fn ldopk k:i64 x:i64 reg:i64
+  if eq k 0
     call ldimm reg x
   end
+  if eq k 1
+    call movrr reg x
+  end
+  if eq k 2
+    call slotop 139 reg x
+  end
+endfn
+
+; reg = reg OP operand (k, x); uses rcx for a wide constant
+fn aluk ext:i64 reg:i64 k:i64 x:i64
+  o8 = mul ext 8
+  if eq k 0
+    f = call fits32 x
+    if ne f 0
+      z = or ext x
+      if eq ext 7
+        z = x
+      end
+      if eq ext 4
+        z = 1
+      end
+      if eq z 0
+        ; add 0 (nothing to do), or for cmp: test reg, reg
+        if eq ext 7
+          call rrop 133 reg reg
+        end
+      else
+        call riop ext reg x
+      end
+    else
+      call ldimm 1 x
+      o8 = add o8 1
+      call rrop o8 reg 1
+    end
+  end
+  if eq k 1
+    o8 = add o8 1
+    call rrop o8 reg x
+  end
+  if eq k 2
+    o8 = add o8 3
+    call slotop o8 reg x
+  end
+endfn
+
+; integer operand token i -> register
+fn opnd i:i64 reg:i64 !os
+  k = call opk i
+  x = call vget VOV
+  call ldopk k x reg
 endfn
 
 ; condition token -> second byte of the near jcc (0x80 | cc)
@@ -818,9 +1100,17 @@ endfn
 
 ; cmp a, b   (tokens) -> flags
 fn cmpab ia:i64 ib:i64 !os
-  call opnd ia 0
-  call opnd ib 1
-  call e3 72 57 200
+  k = call opk ia
+  x = call vget VOV
+  r = 0
+  if eq k 1
+    r = x
+  else
+    call ldopk k x 0
+  end
+  k = call opk ib
+  x = call vget VOV
+  call aluk 7 r k x
 endfn
 
 ; near jcc with a 32-bit hole; returns the hole's position
@@ -845,8 +1135,35 @@ fn patch at:i64 to:i64
   call put32 at d
 endfn
 
-; skip the following ud2 when near-cc c holds, else trap
+; trap unless near-cc c holds: the ud2 sits after the function's code, one for each check, so the usual path has no taken jump
 fn skipud c:i64
+  n = call vget VNTRP
+  if uge n 16384
+    call skipin c
+  else
+    c = xor c 1
+    p = call jccnear c
+    l = static TRP
+    st64 l n p
+    n = add n 1
+    call vset VNTRP n
+  end
+endfn
+
+fn traps
+  l = static TRP
+  k = call vget VNTRP
+  for j 0 k
+    p = ld64 l j
+    h = call here
+    call patch p h
+    call ud2
+  end
+  call vset VNTRP 0
+endfn
+
+; the same with the ud2 in place
+fn skipin c:i64
   s = and c 15
   s = or s 112
   call e1 s
@@ -860,10 +1177,10 @@ fn ud2
   call e1 11
 endfn
 
-; ---------------------------------------------------------------- blocks: [kind, nloc, a, b, c, d]  kinds 1 if 2 else 3 loop 4 for
+; ---------------------------------------------------------------- blocks: [kind, nloc, a, b, c, body, 3 tokens]  kinds 1 if 2 else 3 loop 4 for
 fn bget j:i64 f_:i64 -> i64
   l = static BLK
-  b = mul j 6
+  b = mul j 16
   b = add b f_
   r = ld64 l b
   ret r
@@ -871,7 +1188,7 @@ endfn
 
 fn bset j:i64 f_:i64 x:i64
   l = static BLK
-  b = mul j 6
+  b = mul j 16
   b = add b f_
   st64 l b x
 endfn
@@ -886,9 +1203,55 @@ fn bpush kind:i64 a:i64 -> i64 !os
   call bset k 1 nl
   call bset k 2 a
   call bset k 3 0
+  call bset k 5 0
+  ns = call vget VNSLOT
+  call bset k 12 ns
   k1 = add k 1
   call vset VNBLK k1
+  if uge kind 3
+    lp = call vget VLOOPS
+    lp = add lp 1
+    call vset VLOOPS lp
+  end
   ret k
+endfn
+
+; keep the condition (token i, then operands j and j+1) of loop block k: `end` tests it again, so a round has one jump
+fn keepcond k:i64 i:i64 j:i64
+  h = call here
+  call bset k 5 h
+  t = i
+  for n 0 3
+    a = call tstart t
+    f = add n n
+    f = add f 6
+    call bset k f a
+    a = call tlen t
+    f = add f 1
+    call bset k f a
+    t = add j n
+  end
+endfn
+
+; put the kept tokens back as tokens 29, 30, 31
+fn backcond k:i64
+  t = static TOK
+  for n 0 3
+    f = add n n
+    g = add f 58
+    f = add f 6
+    a = call bget k f
+    st32 t g a
+    g = add g 1
+    f = add f 1
+    a = call bget k f
+    st32 t g a
+  end
+endfn
+
+fn jccback c:i64 to:i64
+  p = call jccnear c
+  call patch p to
 endfn
 
 ; innermost loop block, or -1
@@ -1014,6 +1377,83 @@ fn sigqualchk k:i64 np:i64 rt:i64 !os
   end
 endfn
 
+fn parset k:i64 np:i64 a:i64 n:i64
+  l = static PAR
+  b = mul k 6
+  b = add b np
+  b = mul b 2
+  st64 l b a
+  b = add b 1
+  st64 l b n
+endfn
+
+; statement of the last function (pass 1): count it and note which parameters are assigned (fields 10 and 9)
+fn body1 v:i64
+  k = call vget VNFN
+  k = sub k 1
+  nt = call vget VNTOK
+  c = call fget k 10
+  c = add c 1
+  op = v
+  t = -1
+  if ugt nt 2
+    x = call tv 1
+    if eq x K_ASSIGN
+      t = 0
+      op = call tv 2
+    end
+  end
+  if eq v K_FOR
+    t = 1
+  end
+  if eq op K_CALL
+    c = add c 2
+    ; a function that calls itself is never compiled in place
+    i = 1
+    if eq t 0
+      i = 3
+    end
+    if ult i nt
+      a = call tstart i
+      n = call tlen i
+      o = call fget k 0
+      m = call fget k 1
+      x = call same a n o m
+      if ne x 0
+        c = add c 1000
+      end
+    end
+  end
+  if eq v K_END
+    c = sub c 1
+  end
+  if eq op K_STATIC
+    c = sub c 1
+  end
+  if eq op K_IFRAME
+    c = add c 1000
+  end
+  call fset k 10 c
+  if ge t 0
+    a = call tstart t
+    n = call tlen t
+    np = call fget k 3
+    b = mul k 6
+    for p 0 np
+      o = call pget b 0
+      m = call pget b 1
+      x = call same a n o m
+      if ne x 0
+        y = shl 1 p
+        z = call fget k 9
+        z = or z y
+        call fset k 9 z
+      end
+      b = add b 1
+    end
+  end
+endfn
+
 fn sig1 !os
   s = static SRC
   nt = call vget VNTOK
@@ -1086,6 +1526,10 @@ fn sig1 !os
           end
           sl = add sl 1
         end
+        if ugt np 5
+          call die 26
+        end
+        call parset k np ta col
         np = add np 1
       end
     end
@@ -1100,6 +1544,10 @@ fn sig1 !os
   call fset k 5 rt
   call fset k 6 cp
   call fset k 7 sl
+  call fset k 9 0
+  call fset k 10 0
+  x = call vget VPOS
+  call fset k 11 x
   k = add k 1
   call vset VNFN k
 endfn
@@ -1114,6 +1562,14 @@ fn const1 !os
     call die 28
   end
   x = call cval 2
+  j = call findcon 1
+  if ge j 0
+    y = call cval 1
+    if ne x y
+      call die 22
+    end
+    ret
+  end
   c = static CON
   b = mul k 3
   a = call tstart 1
@@ -1147,6 +1603,11 @@ fn static1 mm:i64 !os
   if ugt x 0x40000000
     call die 31
   end
+  ; a second definition would silently take the place of the first
+  j = call findsta 1
+  if ge j 0
+    call die 22
+  end
   ad = call vget VDATA
   c = static STA
   b = mul k 4
@@ -1179,12 +1640,19 @@ fn beginfn !os
   call vset VCURFN fi
   h = call here
   call fset fi 2 h
+  fk = call fget fi 8
+  call prescan
+  call pickregs fk
+  um = call vget VUMASK
+  ns = popcnt um
   call vset VNLOC 0
-  call vset VNSLOT 0
+  call vset VNSLOT ns
+  call vset VMAXS ns
+  call vset VNTRP 0
+  call vset VINST 0
   call vset VNBLK 0
   call vset VLAST 0
   call vset VINFN 1
-  fk = call fget fi 8
   if ne fk 0
     if eq fk 1
       call e1 106
@@ -1213,32 +1681,951 @@ fn beginfn !os
   db = call vget VDBASE
   call abs32op 72 59 36 37 5 db
   call skipud 131
-  s = static SRC
+  call saveregs 137
+  call putargs
+endfn
+
+; the arguments go to their homes in three steps, because a home can be another argument's register
+fn putargs !os
   nt = call vget VNTOK
-  rg = 0
-  for i 2 nt
-    col = call colon i
-    if ge col 0
-      ta = call tstart i
-      tn = call tlen i
-      ca = add ta col
-      ca = add ca 1
-      cn = sub tn col
-      cn = sub cn 1
-      pv = call pack ca cn
-      ty = 0
-      if eq pv K_BUF
-        ty = 1
-      end
-      sl = call declare ta col ty
-      r = call argreg rg
-      call stslot r sl
-      rg = add rg 1
-      if ne ty 0
+  for step 0 3
+    rg = 0
+    n = 0
+    sl = 0
+    ty = 0
+    for i 2 nt
+      col = call colon i
+      if ge col 0
+        if eq step 0
+          ta = call tstart i
+          tn = call tlen i
+          ca = add ta col
+          ca = add ca 1
+          cn = sub tn col
+          cn = sub cn 1
+          pv = call pack ca cn
+          ty = 0
+          if eq pv K_BUF
+            ty = 1
+          end
+          sl = call declare ta col ty
+        else
+          sl = call lget n 2
+          ty = call lget n 3
+        end
         r = call argreg rg
-        sl = add sl 1
-        call stslot r sl
+        call putarg step r sl
         rg = add rg 1
+        if ne ty 0
+          r = call argreg rg
+          sl = add sl 1
+          call putarg step r sl
+          rg = add rg 1
+        end
+        n = add n 1
+      end
+    end
+  end
+endfn
+
+; argument register r to slot sl. Pass 0: into memory, or a register no argument arrives in, or in memory for now;
+; pass 1: from memory into a register an argument arrived in; pass 2: the shifted lengths
+fn putarg step:i64 r:i64 sl:i64
+  h = call sget sl 0
+  h = sub h 1
+  late = 0
+  if ge h 6
+    if le h 9
+      if ne h r
+        late = 1
+      end
+    end
+  end
+  if eq step 0
+    if lt h 0
+      call slotop 137 r sl
+    else
+      if eq late 0
+        call movrr h r
+      else
+        call slotop 137 r sl
+      end
+    end
+  end
+  if eq step 1
+    if ne late 0
+      call slotop 139 h sl
+    end
+  end
+  if eq step 2
+    d = call sget sl 1
+    if ne d 0
+      if lt h 0
+        call slotop 139 0 sl
+        h = 0
+      end
+      call derive h sl
+    end
+  end
+endfn
+
+; save (op 0x89) or restore (0x8B) the callee-saved registers this function uses: slots 0, 1, ...
+fn saveregs op:i64
+  m = call vget VUMASK
+  n = 0
+  for j 0 16
+    x = shr m j
+    x = and x 1
+    if ne x 0
+      call slotop op j n
+      n = add n 1
+    end
+  end
+endfn
+
+; ---------------------------------------------------------------- which variables live in registers
+; A first look over the function counts how often each name is used, loops counting eight times a level. A row of CAND:
+; 0 name offset, 1 length, 2 assignments as a number, 3 assignments as a buf, 4 / 5 its value when it is one constant or one static,
+; 6 / 7 set when it is not; 8..13 weight as number, pointer, length, length >> 1, 2, 3; 16..21 the register + 1 each of these got;
+; 22 the inline instance the name belongs to, 23 the row + 1 of the caller's variable it stands for, 24 / 25 first and last line it is
+; needed (its live range), 26 / 27 the register + 1 an argument (and a buf's length) arrives in.
+fn cget j:i64 f_:i64 -> i64
+  l = static CAND
+  j = mul j 32
+  j = add j f_
+  r = ld64 l j
+  ret r
+endfn
+
+fn cset j:i64 f_:i64 x:i64
+  l = static CAND
+  j = mul j 32
+  j = add j f_
+  st64 l j x
+endfn
+
+fn findcand a:i64 n:i64 -> i64
+  l = static CAND
+  k = call vget VNCAND
+  ci = call vget VCI
+  r = -1
+  i = 0
+  j = 0
+  while ult j k
+    i1 = add i 1
+    m = ld64 l i1
+    if eq m n
+      i1 = add i 22
+      m = ld64 l i1
+      if eq m ci
+        o = ld64 l i
+        q = call same a n o n
+        if ne q 0
+          r = j
+          break
+        end
+      end
+    end
+    i = add i 32
+    j = add j 1
+  end
+  ret r
+endfn
+
+; row of a name that is being assigned; -1 when the table is full (that name then stays in memory)
+fn newcand a:i64 n:i64 -> i64
+  j = call findcand a n
+  if lt j 0
+    k = call vget VNCAND
+    if ult k 2000
+      j = k
+      for i 0 32
+        call cset j i 0
+      end
+      t = call vget VCI
+      call cset j 22 t
+      t = call vget VTIME
+      call cset j 24 t
+      call cset j 25 t
+      call cset j 0 a
+      call cset j 1 n
+      k = add k 1
+      call vset VNCAND k
+    end
+  end
+  ret j
+endfn
+
+fn cadd j:i64 f_:i64 x:i64
+  y = call cget j f_
+  y = add y x
+  call cset j f_ y
+endfn
+
+; row j is needed on the line being looked at
+fn ctouch j:i64
+  t = call vget VTIME
+  call cset j 25 t
+endfn
+
+; row of the variable token i means, through inline parameters; -1 when there is none
+fn candof i:i64 -> i64
+  a = call tstart i
+  n = call tlen i
+  j = call findcand a n
+  if ge j 0
+    x = call cget j 23
+    if ne x 0
+      j = sub x 1
+    end
+  end
+  ret j
+endfn
+
+; token i is used w times: as an element access's buf when k >= 0 (element size 1 << k, index token i + 1), else as any value
+fn cuse i:i64 k:i64 w:i64 !os
+  j = call candof i
+  if ge j 0
+    call ctouch j
+    if lt k 0
+      call cadd j 8 w
+      call cadd j 9 w
+      call cadd j 10 w
+    else
+      call cadd j 9 w
+      plain = 0
+      if ne k 0
+        i1 = add i 1
+        plain = call isnum i1
+      end
+      if eq k 0
+        plain = 1
+      end
+      if ne plain 0
+        call cadd j 10 w
+      else
+        f_ = add k 10
+        call cadd j f_ w
+        w = shr w 2
+        call cadd j 10 w
+      end
+    end
+  end
+endfn
+
+; name token i is assigned by a statement of nt tokens whose operation is v
+fn cassign i:i64 v:i64 nt:i64 w:i64 !os
+  a = call tstart i
+  n = call tlen i
+  isst = 0
+  if eq v K_STATIC
+    isst = 1
+  end
+  if eq v K_MMIO
+    isst = 1
+  end
+  isbuf = isst
+  if eq v K_SLICE
+    isbuf = 1
+  end
+  if eq v K_PHYS
+    isbuf = 1
+  end
+  ; a plain number or named constant on the right?
+  con = 0
+  x = 0
+  if eq isbuf 0
+    if eq nt 3
+      con = call isnum 2
+      if eq con 0
+        b = call tstart 2
+        m = call tlen 2
+        q = call findcand b m
+        if lt q 0
+          q = call findcon 2
+          if ge q 0
+            con = 1
+          end
+        end
+      end
+      if ne con 0
+        x = call cval 2
+      end
+    end
+  end
+  if ne isst 0
+    x = call findsta 3
+    if ge x 0
+      con = 1
+    end
+  end
+  j = call newcand a n
+  if ge j 0
+    call ctouch j
+    f_ = add isbuf 2
+    c = call cget j f_
+    g = add isbuf 4
+    if eq c 0
+      call cset j g x
+    end
+    y = call cget j g
+    keeps = 0
+    if eq x y
+      if ne con 0
+        keeps = 1
+      end
+    end
+    ; field 6 / 7: set once an assignment is not that one constant
+    if eq keeps 0
+      g = add isbuf 6
+      call cset j g 1
+    end
+    c = add c 1
+    call cset j f_ c
+    if eq isbuf 0
+      call cadd j 8 w
+    else
+      call cadd j 9 w
+      call cadd j 10 w
+    end
+  end
+endfn
+
+; the parameters of function fi become rows; each notes the register it arrives in
+fn scanparams fi:i64
+  np = call fget fi 3
+  pt = call fget fi 4
+  rg = 0
+  for p 0 np
+    b = mul fi 6
+    b = add b p
+    a = call pget b 0
+    n = call pget b 1
+    ty = shr pt p
+    ty = and ty 1
+    j = call newcand a n
+    if ge j 0
+      f_ = add ty 2
+      call cset j f_ 1
+      f_ = add ty 6
+      call cset j f_ 1
+      r = call argreg rg
+      r = add r 1
+      call cset j 26 r
+      if ne ty 0
+        g = add rg 1
+        r = call argreg g
+        r = add r 1
+        call cset j 27 r
+      end
+    end
+    rg = add rg ty
+    rg = add rg 1
+  end
+endfn
+
+fn pget b:i64 f_:i64 -> i64
+  l = static PAR
+  b = mul b 2
+  b = add b f_
+  r = ld64 l b
+  ret r
+endfn
+
+fn prescan !os
+  ln = call vget VLINE
+  back = call tstart 0
+  call vset VNCAND 0
+  call vset VCI 0
+  call vset VINST 0
+  call vset VTIME 0
+  call vset VLOOPS 0
+  call vset VIFS 0
+  call vset VKINDS 0
+  call vset VLVL 0
+  call vset VLEAF 1
+  fi = call vget VCURFN
+  call scanparams fi
+  call scanbody
+  call vset VPOS back
+  ln = sub ln 1
+  call vset VLINE ln
+  ok = call nextline
+endfn
+
+; 1 when a call of function fi is compiled in place
+fn inlines fi:i64 -> i64
+  r = 0
+  lv = call vget VLVL
+  if ult lv 3
+    n = call fget fi 10
+    m = INLMIN
+    lp = call vget VLOOPS
+    if ne lp 0
+      m = INLMAX
+    end
+    if ne n 0
+      if ule n m
+        fk = call fget fi 8
+        if eq fk 0
+          r = 1
+        end
+      end
+    end
+  end
+  ret r
+endfn
+
+; the call at token i of function fi, compiled in place: its names become rows of a new instance. An argument that is a variable
+; and a parameter that is never assigned are the same thing.
+fn scaninline i:i64 fi:i64 w:i64 !os
+  np = call fget fi 3
+  pt = call fget fi 4
+  re = call fget fi 9
+  me = call vget VCI
+  new = call vget VINST
+  new = add new 1
+  call vset VINST new
+  for p 0 np
+    b = mul fi 6
+    b = add b p
+    a = call pget b 0
+    n = call pget b 1
+    ty = shr pt p
+    ty = and ty 1
+    x = shr re p
+    x = and x 1
+    t = add i p
+    t = add t 1
+    q = call candof t
+    call cuse t -1 1
+    if ne x 0
+      call vset VCI new
+      j = call newcand a n
+      call vset VCI me
+      if ge j 0
+        f_ = add ty 2
+        call cset j f_ 1
+        f_ = add ty 6
+        call cset j f_ 1
+        call cadd j 8 w
+        call cadd j 9 w
+        call cadd j 10 w
+      end
+    else
+      con = 0
+      v = 0
+      if lt q 0
+        if eq ty 0
+          con = call isnum t
+          if eq con 0
+            c = call findcon t
+            if ge c 0
+              con = 1
+            end
+          end
+          if ne con 0
+            v = call cval t
+          end
+        end
+      end
+      x = add q con
+      if ge x 0
+        call vset VCI new
+        j = call newcand a n
+        call vset VCI me
+        if ge j 0
+          if ne con 0
+            call cset j 2 1
+            call cset j 4 v
+          else
+            x = add q 1
+            call cset j 23 x
+          end
+        end
+      end
+    end
+  end
+  ps = call vget VPOS
+  ln = call vget VLINE
+  lv = call vget VLVL
+  x = add lv 1
+  call vset VLVL x
+  call vset VCI new
+  x = call fget fi 11
+  call vset VPOS x
+  call scanbody
+  call vset VPOS ps
+  call vset VLINE ln
+  call vset VLVL lv
+  call vset VCI me
+endfn
+
+; a loop that began at time t0 ends now: what was there before it and is used in it is needed until here
+fn loopend t0:i64
+  k = call vget VNCAND
+  t = call vget VTIME
+  for j 0 k
+    x = call cget j 24
+    if le x t0
+      x = call cget j 25
+      if ge x t0
+        call cset j 25 t
+      end
+    end
+  end
+endfn
+
+; the lines up to `endfn`
+fn scanbody !os
+  t0 = call vget VTIME
+  loop
+    ok = call nextline
+    if eq ok 0
+      break
+    end
+    nt = call vget VNTOK
+    if eq nt 0
+      cont
+    end
+    t = call vget VTIME
+    t = add t 1
+    call vset VTIME t
+    v = call tv 0
+    if eq v K_ENDFN
+      break
+    end
+    if eq v K_FN
+      break
+    end
+    if eq v K_END
+      kd = call vget VKINDS
+      x = and kd 1
+      kd = shr kd 1
+      call vset VKINDS kd
+      if ne x 0
+        x = call vget VLOOPS
+        x = sub x 1
+        call vset VLOOPS x
+        break
+      else
+        x = call vget VIFS
+        x = sub x 1
+        call vset VIFS x
+      end
+      cont
+    end
+    lp = 0
+    if eq v K_LOOP
+      lp = 1
+    end
+    if eq v K_WHILE
+      lp = 1
+    end
+    if eq v K_FOR
+      lp = 1
+    end
+    if ne lp 0
+      w = call useweight
+      if eq v K_FOR
+        if ge nt 4
+          call cassign 1 v 0 w
+          call cuse 2 -1 w
+        end
+      end
+      x = call vget VKINDS
+      x = shl x 1
+      x = or x 1
+      call vset VKINDS x
+      x = call vget VLOOPS
+      x = add x 1
+      call vset VLOOPS x
+      w = call useweight
+      if eq v K_FOR
+        if ge nt 4
+          call cuse 1 -1 w
+          call cuse 1 -1 w
+          call cuse 3 -1 w
+        end
+      end
+      if eq v K_WHILE
+        if ge nt 4
+          call cuse 2 -1 w
+          call cuse 3 -1 w
+        end
+      end
+      call scanbody
+      call loopend t
+      cont
+    end
+    if eq v K_IF
+      x = call vget VKINDS
+      x = shl x 1
+      call vset VKINDS x
+      x = call vget VIFS
+      x = add x 1
+      call vset VIFS x
+    end
+    call scanline v nt
+  end
+endfn
+
+; one statement that is not a loop
+fn scanline v:i64 nt:i64 !os
+  w = call useweight
+  i = 1
+  op = v
+  asg = 0
+  if ugt nt 2
+    v1 = call tv 1
+    if eq v1 K_ASSIGN
+      asg = 1
+      op = call tv 2
+      i = 3
+      if eq nt 3
+        i = 2
+      end
+    end
+  end
+  if eq op K_CALL
+    a = call tstart i
+    n = call tlen i
+    fi = call findfn a n
+    if ge fi 0
+      np = call fget fi 3
+      x = add i np
+      x = add x 1
+      if eq x nt
+        x = call inlines fi
+        if ne x 0
+          d = -1
+          if ne asg 0
+            call cassign 0 K_CALL nt w
+            d = call candof 0
+          end
+          call scaninline i fi w
+          t = call vget VTIME
+          t = add t 1
+          call vset VTIME t
+          if ge d 0
+            call ctouch d
+          end
+          ret
+        end
+      end
+    end
+    call vset VLEAF 0
+    i = add i 1
+  end
+  if eq op K_SYSCALL
+    call vset VLEAF 0
+  end
+  if eq op K_INT
+    call vset VLEAF 0
+  end
+  if eq op K_STATIC
+    i = nt
+  end
+  if eq op K_MMIO
+    i = nt
+  end
+  k = call wshift op
+  acc = k
+  if eq op K_LD8
+    acc = 4
+  end
+  if eq op K_ST8
+    acc = 4
+  end
+  if ne acc 0
+    if ult i nt
+      call cuse i k w
+      i = add i 1
+    end
+  end
+  while ult i nt
+    call cuse i -1 w
+    i = add i 1
+  end
+  if ne asg 0
+    call cassign 0 op nt w
+  end
+endfn
+
+fn useweight -> i64
+  loops = call vget VLOOPS
+  ifs = call vget VIFS
+  if ugt loops 4
+    loops = 4
+  end
+  if ugt ifs 14
+    ifs = 14
+  end
+  h = mul loops 3
+  w = shl 4 h
+  w = shr w ifs
+  if eq w 0
+    w = 1
+  end
+  ret w
+endfn
+
+; register j of the pool: six that a call may change, then the five a function must keep
+fn poolreg j:i64 -> i64
+  r = 10
+  if eq j 1
+    r = 11
+  end
+  if eq j 2
+    r = 8
+  end
+  if eq j 3
+    r = 9
+  end
+  if eq j 4
+    r = 6
+  end
+  if eq j 5
+    r = 7
+  end
+  if eq j 6
+    r = 3
+  end
+  if ugt j 6
+    r = add j 5
+  end
+  ret r
+endfn
+
+; Registers for the heaviest rows first. Two rows can share a register when their live ranges do not meet.
+; PICK: the candidates (row * 8 + role, weight), and from word 16384 what was given out (register, first, last).
+fn pickregs fk:i64
+  l = static PICK
+  k = call vget VNCAND
+  nc = 0
+  for j 0 k
+    for f_ 0 6
+      g = add f_ 8
+      w = call cget j g
+      if gt w 3
+        bufp = 0
+        if ne f_ 0
+          bufp = 1
+        end
+        ; not a variable of this kind, or one that only ever holds one constant: no register
+        g = add bufp 2
+        y = call cget j g
+        g = add bufp 6
+        x = call cget j g
+        if ne y 0
+          if ne x 0
+            if ult nc 8000
+              g = mul nc 2
+              x = mul j 8
+              x = add x f_
+              st64 l g x
+              g = add g 1
+              st64 l g w
+              nc = add nc 1
+            end
+          end
+        end
+      end
+    end
+  end
+  um = 0
+  ng = 0
+  while ult ng 2600
+    ; the heaviest candidate left
+    best = 0
+    bi = 0
+    for i 0 nc
+      g = mul i 2
+      g = add g 1
+      w = ld64 l g
+      if ugt w best
+        best = w
+        bi = g
+      end
+    end
+    if eq best 0
+      break
+    end
+    st64 l bi 0
+    bi = sub bi 1
+    x = ld64 l bi
+    r = call pickreg x best um ng
+    if ge r 0
+      j = shr x 3
+      f_ = and x 7
+      g = add f_ 16
+      y = add r 1
+      call cset j g y
+      g = mul ng 3
+      g = add g 16384
+      st64 l g r
+      g = add g 1
+      y = call cget j 24
+      st64 l g y
+      g = add g 1
+      y = call cget j 25
+      st64 l g y
+      ng = add ng 1
+      y = call keepsreg r
+      if ne y 0
+        y = shl 1 r
+        um = or um y
+      end
+    end
+  end
+  if ne fk 0
+    um = 0
+  end
+  call vset VUMASK um
+endfn
+
+; 1 when a function must hand register r back unchanged
+fn keepsreg r:i64 -> i64
+  x = 0
+  if eq r 3
+    x = 1
+  end
+  if ge r 12
+    x = 1
+  end
+  ret x
+endfn
+
+; a register for candidate x (row * 8 + role) of weight w, or -1; um the callee-saved ones already in use, ng the number given out
+fn pickreg x:i64 w:i64 um:i64 ng:i64 -> i64
+  j = shr x 3
+  f_ = and x 7
+  a = call cget j 24
+  b = call cget j 25
+  leaf = call vget VLEAF
+  r = -1
+  p = 6
+  if ne leaf 0
+    p = -1
+  end
+  while lt p 11
+    own = 0
+    c = 0
+    if lt p 0
+      if le f_ 2
+        g = add f_ 25
+        if eq f_ 0
+          g = 26
+        end
+        own = call cget j g
+      end
+      c = sub own 1
+      if le c 2
+        own = 0
+      end
+    else
+      c = call poolreg p
+      own = 1
+    end
+    if ne own 0
+      y = call regfree c a b ng
+      if ne y 0
+        ; a register that has to be saved and restored must be worth it
+        y = call keepsreg c
+        z = shr um c
+        z = and z 1
+        z = xor z 1
+        y = and y z
+        if ne y 0
+          if ugt w 11
+            r = c
+          end
+        else
+          r = c
+        end
+      end
+    end
+    if ge r 0
+      break
+    end
+    p = add p 1
+  end
+  ret r
+endfn
+
+; 1 when register c is free from time a to time b
+fn regfree c:i64 a:i64 b:i64 ng:i64 -> i64
+  l = static PICK
+  r = 1
+  g = 16384
+  for i 0 ng
+    x = ld64 l g
+    if eq x c
+      f = add g 1
+      y = ld64 l f
+      f = add g 2
+      z = ld64 l f
+      if le y b
+        if ge z a
+          r = 0
+          break
+        end
+      end
+    end
+    g = add g 3
+  end
+  ret r
+endfn
+
+fn stget j:i64 f_:i64 -> i64
+  l = static STA
+  b = mul j 4
+  b = add b f_
+  r = ld64 l b
+  ret r
+endfn
+
+; a name was declared as slot s: note where it lives
+fn home a:i64 n:i64 ty:i64 s:i64
+  s1 = add s 1
+  for i 0 4
+    call sset s i 0
+    if ne ty 0
+      call sset s1 i 0
+    end
+  end
+  j = call findcand a n
+  if ge j 0
+    g = add ty 6
+    x = call cget j g
+    if eq x 0
+      g = add ty 4
+      x = call cget j g
+      call sset s 2 1
+      if eq ty 0
+        call sset s 3 x
+      else
+        y = call stget x 2
+        call sset s 3 y
+        y = call stget x 3
+        call sset s1 2 1
+        call sset s1 3 y
+      end
+    else
+      g = add ty 16
+      x = call cget j g
+      call sset s 0 x
+      if ne ty 0
+        x = call cget j 18
+        call sset s1 0 x
+        x = call cget j 19
+        y = call cget j 20
+        y = shl y 8
+        x = or x y
+        y = call cget j 21
+        y = shl y 16
+        x = or x y
+        call sset s1 1 x
       end
     end
   end
@@ -1271,6 +2658,7 @@ endfn
 fn emitret
   fi = call vget VCURFN
   fk = call fget fi 8
+  call saveregs 139
   call e1 201
   if eq fk 0
     call e1 195
@@ -1311,8 +2699,11 @@ fn endfn_ !os
       call die 35
     end
   end
-  call emitret
-  ns = call vget VNSLOT
+  if eq la 0
+    call emitret
+  end
+  call traps
+  ns = call vget VMAXS
   sz = mul ns 8
   sz = add sz 15
   sz = and sz -16
@@ -1364,8 +2755,8 @@ fn loadargs i:i64 nt:i64 sys:i64 pt:i64 !os
   end
 endfn
 
-; call at token i (the callee name); returns callee index
-fn docall i:i64 -> i64 !os
+; the function a call at token i (the callee's name) means, with its arguments and rights checked
+fn callee i:i64 -> i64 !os
   nt = call vget VNTOK
   a = call tstart i
   n = call tlen i
@@ -1390,13 +2781,247 @@ fn docall i:i64 -> i64 !os
   if ne x ccap
     call die 43
   end
-  pt = call fget fi 4
-  call loadargs i1 nt 0 pt
-  call e1 232
-  h = call here
-  call addcfx h fi
-  call e4 0
   ret fi
+endfn
+
+; call at token i; its value goes to token 0's variable when asg is 1
+fn docall i:i64 asg:i64 !os
+  fi = call callee i
+  if ne asg 0
+    rt = call fget fi 5
+    if eq rt 0
+      call die 50
+    end
+  end
+  x = call inlines fi
+  if ne x 0
+    call inline i fi asg
+  else
+    nt = call vget VNTOK
+    pt = call fget fi 4
+    i1 = add i 1
+    call loadargs i1 nt 0 pt
+    call e1 232
+    h = call here
+    call addcfx h fi
+    call e4 0
+    if ne asg 0
+      d = call target 0 0
+      call stslot 0 d
+    end
+  end
+endfn
+
+; the pending jumps nr .. k - 1 go to h
+fn patchir nr:i64 k:i64 h:i64
+  l = static IRT
+  while ugt k nr
+    k = sub k 1
+    at = ld64 l k
+    call patch at h
+  end
+endfn
+
+fn iaget k:i64 -> i64
+  l = static IAR
+  r = ld64 l k
+  ret r
+endfn
+
+fn iaset k:i64 x:i64
+  l = static IAR
+  st64 l k x
+endfn
+
+; compile the call in place: the arguments (kind, value, slot) are looked up first, then the body is read again from the source with
+; the parameters as names of its own; `ret` stores the value and jumps to the end
+fn inline i:i64 fi:i64 asg:i64 !os
+  np = call fget fi 3
+  pt = call fget fi 4
+  re = call fget fi 9
+  lv = call vget VLVL
+  ab = mul lv 32
+  for p 0 np
+    t = add i p
+    t = add t 1
+    ty = shr pt p
+    ty = and ty 1
+    k = 3
+    x = -1
+    sl = -1
+    if ne ty 0
+      sl = call bufslot t
+    else
+      k = call opk t
+      x = call vget VOV
+      j = call findloc t
+      if ge j 0
+        sl = call lget j 2
+      end
+    end
+    b = mul p 3
+    b = add b ab
+    call iaset b k
+    b = add b 1
+    call iaset b x
+    b = add b 1
+    call iaset b sl
+  end
+  d = -1
+  if ne asg 0
+    d = call target 0 0
+  end
+  b = add ab 18
+  for c 0 9
+    x = call inlcell c
+    y = call vget x
+    call iaset b y
+    b = add b 1
+  end
+  new = call vget VINST
+  new = add new 1
+  call vset VINST new
+  call vset VCI new
+  nl = call vget VNLOC
+  ns = call vget VNSLOT
+  nr = call vget VNIRT
+  for p 0 np
+    b = mul fi 6
+    b = add b p
+    a = call pget b 0
+    n = call pget b 1
+    ty = shr pt p
+    ty = and ty 1
+    b = mul p 3
+    b = add b ab
+    k = call iaget b
+    b = add b 1
+    x = call iaget b
+    b = add b 1
+    sl = call iaget b
+    c = shr re p
+    c = and c 1
+    if lt sl 0
+      c = 1
+    end
+    if eq c 0
+      call addloc a n sl ty
+    else
+      s = call declare a n ty
+      if eq ty 0
+        call setslot s k x
+      else
+        call ldslot 0 sl
+        call stslot 0 s
+        s = add s 1
+        sl = add sl 1
+        call ldslot 0 sl
+        call stslot 0 s
+      end
+    end
+  end
+  lv = add lv 1
+  call vset VLVL lv
+  call vset VFLOOR nl
+  call vset VRETD d
+  call vset VCURFN fi
+  call vset VRETAT -1
+  x = call vget VNBLK
+  call vset VBLK0 x
+  x = call fget fi 11
+  call vset VPOS x
+  loop
+    ok = call nextline
+    if eq ok 0
+      break
+    end
+    nt = call vget VNTOK
+    if eq nt 0
+      cont
+    end
+    v = call tv 0
+    if eq v K_ENDFN
+      break
+    end
+    call stmt
+  end
+  ; the last `ret` needs no jump
+  h = call here
+  x = call vget VRETAT
+  k = call vget VNIRT
+  if eq x h
+    h = sub h 5
+    call vset VCODE h
+    k = sub k 1
+  end
+  call patchir nr k h
+  call vset VNIRT nr
+  b = add ab 18
+  for c 0 9
+    x = call inlcell c
+    y = call iaget b
+    call vset x y
+    b = add b 1
+  end
+  call vset VNLOC nl
+  call vset VNSLOT ns
+endfn
+
+; the cells an inline call puts back
+fn inlcell c:i64 -> i64
+  r = VPOS
+  if eq c 1
+    r = VLINE
+  end
+  if eq c 2
+    r = VFLOOR
+  end
+  if eq c 3
+    r = VCI
+  end
+  if eq c 4
+    r = VRETD
+  end
+  if eq c 5
+    r = VRETAT
+  end
+  if eq c 6
+    r = VCURFN
+  end
+  if eq c 7
+    r = VBLK0
+  end
+  if eq c 8
+    r = VLVL
+  end
+  ret r
+endfn
+
+; `ret` inside a call compiled in place
+fn inlineret nt:i64 !os
+  if eq nt 2
+    k = call opk 1
+    x = call vget VOV
+    d = call vget VRETD
+    if ge d 0
+      call setslot d k x
+    end
+  end
+  p = call jmpnear
+  k = call vget VNIRT
+  if uge k 8000
+    call die 13
+  end
+  l = static IRT
+  st64 l k p
+  k = add k 1
+  call vset VNIRT k
+  a = call vget VBLK0
+  b = call vget VNBLK
+  if eq a b
+    h = call here
+    call vset VRETAT h
+  end
 endfn
 
 fn needcap pv:i64 !os
@@ -1560,6 +3185,8 @@ fn hwval v:i64 nt:i64 -> i64 !os
     end
     call needcap K_HW
     call opnd 3 0
+    ; rbx may hold a variable: keep it across cpuid
+    call e1 83
     call e1 49
     call e1 201
     call e1 15
@@ -1568,12 +3195,15 @@ fn hwval v:i64 nt:i64 -> i64 !os
     call e1 81
     call e1 83
     call e1 80
+    call e1 72
+    call e3 139 92 36
+    call e1 32
     call opnd 4 1
     call e3 131 225 3
     call e1 72
     call e3 139 4 204
     call e1 72
-    call e3 131 196 32
+    call e3 131 196 40
     d = call target 0 0
     call stslot 0 d
     r = 1
@@ -1910,6 +3540,482 @@ fn wshift v:i64 -> i64
   ret r
 endfn
 
+; slot = operand (k, x)
+fn setslot sl:i64 k:i64 x:i64
+  c = call sget sl 2
+  if eq c 0
+    h = call sget sl 0
+    if ne h 0
+      h = sub h 1
+      call ldopk k x h
+    else
+      if eq k 1
+        call stslot x sl
+      else
+        call ldopk k x 0
+        call stslot 0 sl
+      end
+    end
+  end
+endfn
+
+; element access: check index token ii against buf slot sl (element size 1 << k) and leave the address in VBAS (register or -1),
+; VIDX (register or -1, scaled) and VDSP. Uses rax and rcx.
+fn access sl:i64 ii:i64 k:i64 !os
+  ki = call opk ii
+  xi = call vget VOV
+  l1 = add sl 1
+  lcon = call sget l1 2
+  lval = call sget l1 3
+  lreg = call sget l1 0
+  lreg = sub lreg 1
+  disp = 0
+  ix = -1
+  small = 0
+  if eq ki 0
+    if ult xi 0x4000000
+      small = 1
+    end
+  end
+  if ne small 0
+    disp = shl xi k
+    need = add xi 1
+    need = shl need k
+    if ne lcon 0
+      if ugt need lval
+        call ud2
+      end
+    else
+      if ge lreg 0
+        call riop 7 lreg need
+      else
+        ; cmp qword [slot], imm32
+        call e1 72
+        call e1 129
+        call slotrm 7 l1
+        call e4 need
+      end
+      call skipud 131
+    end
+  else
+    ix = 1
+    if eq ki 1
+      ix = xi
+    else
+      call ldopk ki xi 1
+    end
+    if ne lcon 0
+      lval = shr lval k
+      call aluk 7 ix 0 lval
+    else
+      dr = 0
+      if eq k 0
+        if ge lreg 0
+          call rrop 57 ix lreg
+        else
+          call slotop 59 ix l1
+        end
+      else
+        dr = call sget l1 1
+        n = sub k 1
+        n = mul n 8
+        dr = shr dr n
+        dr = and dr 255
+        if ne dr 0
+          dr = sub dr 1
+        else
+          call ldslot 0 l1
+          call shiftimm 5 0 k
+        end
+        call rrop 57 ix dr
+      end
+    end
+    call skipud 130
+  end
+  bs = 0
+  c = call sget sl 2
+  if ne c 0
+    x = call sget sl 3
+    x = add x disp
+    if ult x 0x7fffffff
+      disp = x
+      bs = -1
+    else
+      call ldslot 0 sl
+    end
+  else
+    x = call sget sl 0
+    if ne x 0
+      bs = sub x 1
+    else
+      call ldslot 0 sl
+    end
+  end
+  call vset VBAS bs
+  call vset VIDX ix
+  call vset VDSP disp
+endfn
+
+; the instruction for that address: rex bits rx (0 none, 8 wide), prefix byte p0 (0 none), opcode op0 (0 none) then op, register reg
+fn memop p0:i64 rx:i64 op0:i64 op:i64 reg:i64 k:i64
+  bs = call vget VBAS
+  ix = call vget VIDX
+  disp = call vget VDSP
+  if ne p0 0
+    call e1 p0
+  end
+  h = shr reg 3
+  h = mul h 4
+  rx = add rx h
+  if ge ix 8
+    rx = add rx 2
+  end
+  if ge bs 8
+    rx = add rx 1
+  end
+  if eq op 136
+    if ge reg 4
+      rx = or rx 64
+    end
+  end
+  if ne rx 0
+    rx = or rx 64
+    call e1 rx
+  end
+  if ne op0 0
+    call e1 op0
+  end
+  call e1 op
+  m = and reg 7
+  m = mul m 8
+  if lt bs 0
+    ; [disp32] or [index * size + disp32]
+    m = or m 4
+    call e1 m
+    sib = 37
+    if ge ix 0
+      sib = and ix 7
+      sib = mul sib 8
+      sib = or sib 5
+      x = shl k 6
+      sib = or sib x
+    end
+    call e1 sib
+    call e4 disp
+  else
+    b7 = and bs 7
+    wide = 0
+    if ne disp 0
+      wide = 2
+      if ult disp 128
+        wide = 1
+      end
+    else
+      if eq b7 5
+        wide = 1
+      end
+    end
+    x = shl wide 6
+    m = or m x
+    sibq = 0
+    if ge ix 0
+      sibq = 1
+    end
+    if eq b7 4
+      sibq = 1
+    end
+    if eq sibq 0
+      m = or m b7
+      call e1 m
+    else
+      m = or m 4
+      call e1 m
+      sib = 32
+      if ge ix 0
+        sib = and ix 7
+        sib = mul sib 8
+        x = shl k 6
+        sib = or sib x
+      end
+      sib = or sib b7
+      call e1 sib
+    end
+    if eq wide 1
+      call e1 disp
+    end
+    if eq wide 2
+      call e4 disp
+    end
+  end
+endfn
+
+; class of a binary operation: ext | 16 for add or and sub xor, 32 for mul, ext | 64 for shifts, 128 udiv, 129 urem, 130 div, 131 rem; 0 none
+fn opclass v:i64 -> i64
+  r = 0
+  if eq v K_ADD
+    r = 16
+  end
+  if eq v K_OR
+    r = 17
+  end
+  if eq v K_AND
+    r = 20
+  end
+  if eq v K_SUB
+    r = 21
+  end
+  if eq v K_XOR
+    r = 22
+  end
+  if eq v K_MUL
+    r = 32
+  end
+  if eq v K_ROTL
+    r = 64
+  end
+  if eq v K_ROTR
+    r = 65
+  end
+  if eq v K_SHL
+    r = 68
+  end
+  if eq v K_SHR
+    r = 69
+  end
+  if eq v K_SAR
+    r = 71
+  end
+  if eq v K_UDIV
+    r = 128
+  end
+  if eq v K_UREM
+    r = 129
+  end
+  if eq v K_DIV
+    r = 130
+  end
+  if eq v K_REM
+    r = 131
+  end
+  ret r
+endfn
+
+fn log2 x:i64 -> i64
+  r = -1
+  p = popcnt x
+  if eq p 1
+    y = sub x 1
+    r = popcnt y
+  end
+  ret r
+endfn
+
+; x = OP a b with the result made in x's own register when it has one; 0 when v is left to `binop`
+fn arith v:i64 -> i64 !os
+  cl = call opclass v
+  if eq cl 0
+    ret 0
+  end
+  ka = call opk 3
+  xa = call vget VOV
+  kb = call opk 4
+  xb = call vget VOV
+  ext = and cl 7
+  if uge cl 128
+    if ne kb 0
+      ret 0
+    end
+    if le xb 1
+      ret 0
+    end
+    lg = call log2 xb
+    if ge lg 0
+      if eq cl 128
+        cl = 69
+        ext = 5
+        xb = lg
+      end
+      if eq cl 129
+        if le lg 31
+          cl = 20
+          ext = 4
+          xb = sub xb 1
+        end
+      end
+    end
+  end
+  if uge cl 128
+    if ugt xb 0x7fffffff
+      ret 0
+    end
+    call ldopk ka xa 0
+    call divconst v cl xb
+    d = call target 0 0
+    call stslot 0 d
+    ret 1
+  end
+  comm = 0
+  if le cl 32
+    comm = 1
+    if eq cl 21
+      comm = 0
+    end
+  end
+  d = call target 0 0
+  dr = call sget d 0
+  dr = sub dr 1
+  if lt dr 0
+    dr = 0
+  end
+  if ne comm 0
+    swap = 0
+    if eq ka 0
+      swap = 1
+    end
+    if eq kb 1
+      if eq xb dr
+        swap = 1
+      end
+    end
+    if ne swap 0
+      t = ka
+      ka = kb
+      kb = t
+      t = xa
+      xa = xb
+      xb = t
+    end
+  end
+  w = dr
+  if uge cl 64
+    ; shifts: a variable count goes through cl
+    if ne kb 0
+      call ldopk kb xb 1
+    end
+    call ldopk ka xa w
+    if eq kb 0
+      call shiftimm ext w xb
+    else
+      rx = shr w 3
+      rx = add rx 72
+      call e1 rx
+      call e1 211
+      call rrmod w ext
+    end
+  else
+    if eq kb 1
+      if eq xb w
+        ; the second operand is the target itself and the order matters (or both are)
+        w = 0
+      end
+    end
+    if eq cl 32
+      call mulk w ka xa kb xb
+    else
+      call ldopk ka xa w
+      call aluk ext w kb xb
+    end
+  end
+  if ne w dr
+    call movrr dr w
+  end
+  if eq dr 0
+    call stslot 0 d
+  end
+  ret 1
+endfn
+
+; w = (ka, xa) * (kb, xb); w is not the second operand
+fn mulk w:i64 ka:i64 xa:i64 kb:i64 xb:i64
+  lg = -1
+  f = 0
+  if eq kb 0
+    lg = call log2 xb
+    f = call fits32 xb
+  end
+  if ge lg 0
+    call ldopk ka xa w
+    call shiftimm 4 w lg
+  else
+    if ne f 0
+      if ne ka 1
+        call ldopk ka xa w
+        xa = w
+      end
+      ; imul w, xa, imm32
+      rx = shr w 3
+      rx = mul rx 4
+      h = shr xa 3
+      rx = add rx h
+      rx = add rx 72
+      call e1 rx
+      call e1 105
+      call rrmod xa w
+      call e4 xb
+    else
+      call ldopk ka xa w
+      if ne kb 1
+        call ldopk kb xb 1
+        xb = 1
+      end
+      rx = shr w 3
+      rx = mul rx 4
+      h = shr xb 3
+      rx = add rx h
+      rx = add rx 72
+      call e1 rx
+      call e1 15
+      call e1 175
+      call rrmod xb w
+    end
+  end
+endfn
+
+fn patch8 at:i64
+  o = static OUT
+  h = call here
+  d = sub h at
+  d = sub d 1
+  st8 o at d
+endfn
+
+; jump with an 8-bit distance (op 0x75 jne, 0xEB jmp); its hole
+fn jshort op:i64 -> i64
+  call e1 op
+  p = call here
+  call e1 0
+  ret p
+endfn
+
+; rax = rax / d or rax % d for a constant 1 < d < 2^31. A number below 2^32 takes a multiply by 2^64 / d rounded up (exact there,
+; because x * d < 2^64), anything else the divide instruction.
+fn divconst v:i64 cl:i64 d:i64
+  isrem = and cl 1
+  call rrop 137 2 0
+  call shiftimm 5 2 32
+  slow = call jshort 117
+  if ne isrem 0
+    call rrop 137 1 0
+  end
+  m = udiv -1 d
+  m = add m 1
+  call ldimm 2 m
+  call e3 72 247 226
+  if eq isrem 0
+    call rrop 137 0 2
+  else
+    call e3 72 105 210
+    call e4 d
+    call rrop 41 1 2
+    call rrop 137 0 1
+  end
+  done = call jshort 235
+  call patch8 slow
+  call ldimm 1 d
+  ok = call divop v
+  call patch8 done
+endfn
+
 ; rax = rax OP rcx for binary ALU keyword v; 0 if v is not one
 fn binop v:i64 -> i64
   r = 1
@@ -1996,6 +4102,26 @@ fn divop v:i64 -> i64
   if ne r 0
     call e3 72 133 201
     call skipud 133
+    ; both below 2^32: the short divide, several times faster on many processors
+    call rrop 137 2 0
+    call rrop 9 2 1
+    call shiftimm 5 2 32
+    slow = call jshort 117
+    call e1 247
+    call e1 241
+    isrem = 0
+    if eq v K_REM
+      isrem = 1
+    end
+    if eq v K_UREM
+      isrem = 1
+    end
+    if ne isrem 0
+      call e1 137
+      call e1 208
+    end
+    quick = call jshort 235
+    call patch8 slow
     if ne sg 0
       ; cmp rcx, -1 ; jne gen ; (div: neg rax | rem: xor eax,eax) ; jmp done ; gen: cqo ; idiv rcx ; [rem: mov rax, rdx]
       call e3 72 131 249
@@ -2027,6 +4153,7 @@ fn divop v:i64 -> i64
         call e3 72 137 208
       end
     end
+    call patch8 quick
   end
   ret r
 endfn
@@ -2058,13 +4185,7 @@ fn assign !os
   v = call tv 2
   done = 0
   if eq v K_CALL
-    fi = call docall 3
-    rt = call fget fi 5
-    if eq rt 0
-      call die 50
-    end
-    d = call target 0 0
-    call stslot 0 d
+    call docall 3 1
     done = 1
   end
   if eq v K_SYSCALL
@@ -2130,12 +4251,15 @@ fn assign !os
     ad = ld64 c b
     b = add b 1
     sz = ld64 c b
-    call ldimm 0 ad
     d = call target 0 1
-    call stslot 0 d
-    call ldimm 0 sz
+    call setslot d 0 ad
     d = add d 1
-    call stslot 0 d
+    call setslot d 0 sz
+    x = call sget d 1
+    if ne x 0
+      call ldslot 0 d
+      call derive 0 d
+    end
     done = 1
   end
   if eq v K_INB
@@ -2187,37 +4311,43 @@ fn assign !os
         call die 53
       end
       sl = call bufslot 3
-      call bounds sl 4 k
+      call access sl 4 k
+      d = call target 0 0
+      dr = call sget d 0
+      if ne dr 0
+        dr = sub dr 1
+      end
       if eq k 0
-        call e1 15
-        call e3 182 4 8
+        call memop 0 0 15 182 dr 0
       end
       if eq k 1
-        call e1 15
-        call e3 183 4 72
+        call memop 0 0 15 183 dr 1
       end
       if eq k 2
-        call e3 139 4 136
+        call memop 0 0 0 139 dr 2
       end
       if eq k 3
-        call e1 72
-        call e3 139 4 200
+        call memop 0 8 0 139 dr 3
       end
-      d = call target 0 0
-      call stslot 0 d
+      if eq dr 0
+        call stslot 0 d
+      end
       done = 1
     end
   end
   if eq done 0
     if eq nt 5
-      call opnd 3 0
-      call opnd 4 1
-      ok = call binop v
-      if eq ok 0
-        call die 54
+      done = call arith v
+      if eq done 0
+        call opnd 3 0
+        call opnd 4 1
+        ok = call binop v
+        if eq ok 0
+          call die 54
+        end
+        d = call target 0 0
+        call stslot 0 d
       end
-      d = call target 0 0
-      call stslot 0 d
       done = 1
     end
   end
@@ -2244,9 +4374,10 @@ fn assign !os
         call die 57
       end
     end
-    call opnd 2 0
+    k = call opk 2
+    x = call vget VOV
     d = call target 0 0
-    call stslot 0 d
+    call setslot d k x
   end
 endfn
 
@@ -2256,22 +4387,25 @@ fn store v:i64 !os
     call die 58
   end
   k = call wshift v
-  call opnd 3 2
+  kv = call opk 3
+  r = call vget VOV
+  if ne kv 1
+    call ldopk kv r 2
+    r = 2
+  end
   sl = call bufslot 1
-  call bounds sl 2 k
+  call access sl 2 k
   if eq k 0
-    call e3 136 20 8
+    call memop 0 0 0 136 r 0
   end
   if eq k 1
-    call e1 102
-    call e3 137 20 72
+    call memop 102 0 0 137 r 1
   end
   if eq k 2
-    call e3 137 20 136
+    call memop 0 0 0 137 r 2
   end
   if eq k 3
-    call e1 72
-    call e3 137 20 200
+    call memop 0 8 0 137 r 3
   end
 endfn
 
@@ -2288,24 +4422,47 @@ fn blockend !os
     call patch a h
   end
   if uge kind 3
+    lp = call vget VLOOPS
+    lp = sub lp 1
+    call vset VLOOPS lp
     if eq kind 4
       sl = call bget k 3
       st_ = call bget k 4
-      call ldslot 0 sl
-      call ldimm 1 st_
-      call e3 72 1 200
-      call stslot 0 sl
+      r = call sget sl 0
+      if ne r 0
+        r = sub r 1
+        call aluk 0 r 0 st_
+      else
+        call ldslot 0 sl
+        call aluk 0 0 0 st_
+        call stslot 0 sl
+      end
     end
-    call e1 233
-    h = call here
-    h = add h 4
-    d = sub a h
-    call e4 d
+    nl = call bget k 1
+    call vset VNLOC nl
+    top = call bget k 5
+    if eq top 0
+      call e1 233
+      h = call here
+      h = add h 4
+      d = sub a h
+      call e4 d
+    else
+      call backcond k
+      call cmpab 30 31
+      c = 130
+      if eq kind 3
+        c = call ccode 29
+      end
+      call jccback c top
+    end
     h = call here
     call patchbrk k h
   end
   nl = call bget k 1
   call vset VNLOC nl
+  ns = call bget k 12
+  call vset VNSLOT ns
   call vset VNBLK k
 endfn
 
@@ -2329,13 +4486,20 @@ fn stmt !os
         if eq rt 0
           call die 61
         end
-        call opnd 1 0
       else
         if ne rt 0
           call die 62
         end
       end
-      call emitret
+      lv = call vget VLVL
+      if ne lv 0
+        call inlineret nt
+      else
+        if eq nt 2
+          call opnd 1 0
+        end
+        call emitret
+      end
       last = 1
       h = 1
     end
@@ -2379,6 +4543,8 @@ fn stmt !os
       call bset k 2 p
       nl = call bget k 1
       call vset VNLOC nl
+      ns = call bget k 12
+      call vset VNSLOT ns
       h = 1
     end
   end
@@ -2407,6 +4573,7 @@ fn stmt !os
       c = xor c 1
       p = call jccnear c
       call addbrk b p
+      call keepcond b 1 2
       h = 1
     end
   end
@@ -2418,9 +4585,10 @@ fn stmt !os
       if ugt nt 5
         call die 66
       end
-      call opnd 2 0
+      k = call opk 2
+      x = call vget VOV
       sl = call target 1 0
-      call stslot 0 sl
+      call setslot sl k x
       stp = 1
       if eq nt 5
         stp = call cval 4
@@ -2429,11 +4597,14 @@ fn stmt !os
       b = call bpush 4 hh
       call bset b 3 sl
       call bset b 4 stp
-      call ldslot 0 sl
-      call opnd 3 1
-      call e3 72 57 200
+      call cmpab 1 3
       p = call jccnear 131
       call addbrk b p
+      call keepcond b 0 1
+      a = call tstart 3
+      call bset b 10 a
+      a = call tlen 3
+      call bset b 11 a
       h = 1
     end
   end
@@ -2474,13 +4645,13 @@ fn stmt !os
       end
       call cmpab 2 3
       c = call ccode 1
-      call skipud c
+      call skipin c
       h = 1
     end
   end
   if eq h 0
     if eq v K_CALL
-      fi = call docall 1
+      call docall 1 0
       h = 1
     end
   end
@@ -2574,6 +4745,10 @@ fn mmio1 !os
   if uge k 2000
     call die 30
   end
+  j = call findsta 1
+  if ge j 0
+    call die 22
+  end
   ba = call cval 2
   x = call cval 3
   if eq x 0
@@ -2635,6 +4810,7 @@ endfn
 
 fn pass1 !os
   call rewind
+  infn = 0
   loop
     ok = call nextline
     if eq ok 0
@@ -2645,8 +4821,17 @@ fn pass1 !os
       cont
     end
     v = call tv 0
+    if eq infn 1
+      if ne v K_ENDFN
+        call body1 v
+      end
+    end
     if eq v K_FN
       call sig1
+      infn = 1
+    end
+    if eq v K_ENDFN
+      infn = 0
     end
     if eq v K_CONST
       call const1

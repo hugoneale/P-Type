@@ -260,7 +260,99 @@ for i in range(NF):
     traps += a == 'trap'
     agree(body, 'fuzz %d\n%s' % (i, body))
 
-# 3c. output through syscalls, and reading stdin
+# 3c. variables in registers: leaf and calling functions with many arguments, locals, bufs, constants and nested loops
+LD = {'ld8': 1, 'ld16': 2, 'ld32': 4, 'ld64': 8}
+def gen_regs(rng):
+    """Functions h (no calls) and g (calls h) over two statics and a buf argument, then f."""
+    def body(params, bufs, callees, small_=False):
+        ints, consts, out = [p for p in params], [], []
+        n = [0]
+        def val():
+            r = rng.random()
+            if r < 0.2: return str(rng.choice([0, 1, 2, 3, 7, 8, 127, 128, 255, 256, -1, -128, -129, 65535, 2**31 - 1, 2**31, -2**31, 2**32, 1000003, rng.getrandbits(63)]))
+            if r < 0.27: return rng.choice(['KA', 'KB', 'KC'])
+            return rng.choice(ints + consts)
+        def small(): return rng.choice(['0', '1', '3', '15', '16', 'KA'] * 6 + ints)
+        def expr(ops):
+            op = rng.choice(ops)
+            d = str(rng.choice([1, 2, 3, 7, 10, 16, 255, 256, 65535, 1000003, 2**31 - 1, 2**31, 2**40, -1, -5]))
+            return '%s %s %s' % (op, val(), d if op in ('div', 'rem', 'udiv', 'urem') and rng.random() < 0.95 else val())
+        def block(ind, depth, budget):
+            pad = '  ' * ind
+            for _ in range(budget):
+                k = rng.random()
+                mark = len(ints), len(consts)
+                if k < 0.10:
+                    n[0] += 1; v = 'k%d' % n[0]
+                    out.append('%s%s = %s' % (pad, v, rng.choice(['5', '-9', 'KB', '0x123456789a', '300']))); consts.append(v)
+                elif k < 0.20:
+                    n[0] += 1; v = 'v%d' % n[0]
+                    out.append('%s%s = %s' % (pad, v, expr(OPS))); ints.append(v)
+                elif k < 0.34:
+                    v = rng.choice(ints); op = rng.choice(list(LD))
+                    x = rng.choice(ints)
+                    if rng.random() < 0.98: out.append('%s%s = and %s 7' % (pad, x, x))
+                    out.append('%s%s = %s %s %s' % (pad, v, op, rng.choice(bufs), rng.choice([x, x, x, '0', '5', '7'])))
+                elif k < 0.48:
+                    x = rng.choice(ints)
+                    if rng.random() < 0.98: out.append('%s%s = and %s 7' % (pad, x, x))
+                    out.append('%s%s %s %s %s' % (pad, rng.choice(['st8', 'st16', 'st32', 'st64']), rng.choice(bufs), rng.choice([x, x, x, '0', '6', '7']), val()))
+                elif k < 0.56 and depth < 3:
+                    out.append('%sif %s %s %s' % (pad, rng.choice(CC), val(), val())); block(ind + 1, depth + 1, rng.randrange(1, 4))
+                    del ints[mark[0]:], consts[mark[1]:]
+                    if rng.random() < 0.5:
+                        out.append(pad + 'else'); block(ind + 1, depth + 1, rng.randrange(1, 4)); del ints[mark[0]:], consts[mark[1]:]
+                    out.append(pad + 'end')
+                elif k < 0.64 and depth < 3:
+                    n[0] += 1; v = 'i%d' % n[0]
+                    out.append('%sfor %s %s %s%s' % (pad, v, rng.choice(['0', '1']), rng.choice(['4', '7', 'KA']), rng.choice(['', '', ' 2'])))
+                    keep = list(ints); consts.append(v); block(ind + 1, depth + 1, rng.randrange(1, 5)); del ints[mark[0]:], consts[mark[1]:]
+                    out.append(pad + 'end')
+                elif k < 0.70 and depth < 3:
+                    n[0] += 1; v = 'w%d' % n[0]
+                    out.append('%s%s = %d' % (pad, v, rng.randrange(0, 5)))
+                    out.append('%swhile %s %s 6' % (pad, rng.choice(['lt', 'ult', 'le', 'ne']), v)); consts.append(v)
+                    out.append('%s  %s = add %s 1' % (pad, v, v))
+                    if rng.random() < 0.3: out.append('%s  if eq %s 4\n%s    %s\n%s  end' % (pad, v, pad, rng.choice(['cont', 'break'] if depth == 0 else ['break']), pad))
+                    block(ind + 1, depth + 1, rng.randrange(1, 4)); del ints[mark[0]:], consts[mark[1] + 1:]
+                    out.append(pad + 'end')
+                elif k < 0.76 and callees and depth < 2:
+                    v = rng.choice(ints)
+                    out.append('%s%s = call %s %s %s %s' % (pad, v, rng.choice(callees), rng.choice(bufs), val(), val()))
+                elif k < 0.80:
+                    a, src = rng.randrange(0, 8) * 8, rng.choice(['b', 'b1', 'b2'])
+                    out.append('%ss = slice %s %d %d' % (pad, src, a, rng.choice([64, 72, 128 - a])))
+                    out.append('%s%s = ld8 s %s' % (pad, rng.choice(ints), small())); out.append('%s%s = len s' % (pad, rng.choice(ints)))
+                else:
+                    v = rng.choice(ints)
+                    out.append('%s%s = %s' % (pad, v, expr(OPS[:9] * 2 + OPS)))
+        if small_ and rng.random() < 0.5: out.append('  if %s %s %s\n    ret %s\n  end' % (rng.choice(CC), val(), val(), val()))
+        block(1, 0, rng.randrange(1, 4) if small_ else rng.randrange(6, 22))
+        out.append('  x = xor %s %s' % (rng.choice(ints), rng.choice(ints)))
+        for v in ints[:2 if small_ else None]: out.append('  x = mul x 31\n  x = add x %s' % v)
+        out.append('  ret x')
+        return '\n'.join('  b%d = static S%d' % (i, i) for i in (1, 2)) + '\n  s = slice b 0 64\n' + '\n'.join(out)
+    src = 'const KA 6\nconst KB -77\nconst KC 0x7fffffffff\nstatic S1 128\nstatic S2 128\n'
+    names = rng.sample(['m1', 'm2', 'm3'], 3)
+    for j, m in enumerate(names):    # short functions, compiled into their callers; they call each other
+        src += 'fn %s b:buf p:i64 q:i64 -> i64\n' % m + body(['p', 'q'], ['b', 'b1', 'b2', 's'], names[:j], True) + '\nendfn\n'
+    src += 'fn h b:buf p:i64 q:i64 -> i64\n' + body(['p', 'q'], ['b', 'b1', 'b2', 's'], names) + '\nendfn\n'
+    src += 'fn g p:i64 b:buf q:i64 -> i64\n' + body(['p', 'q'], ['b', 'b1', 'b2', 's'], ['h', 'h'] + names) + '\nendfn\n'
+    src += 'fn f -> i64\n  b = static S1\n  c = static S2\n  x = call g 1 b 2\n  y = call h c x 5\n  z = call g y c x\n  x = mul x 7\n  x = add x y\n  x = xor x z\n'
+    src += '  for i 0 16\n    v = ld64 b i\n    w = ld64 c i\n    x = mul x 33\n    x = add x v\n    x = xor x w\n  end\n  ret x\nendfn\n'
+    return src
+rng = random.Random(11)
+rtraps = 0
+for i in range(NF):
+    while True:
+        body = gen_regs(rng)
+        try: a = vm(body); break
+        except pcore.PError as e:
+            if 'too many live values' not in str(e): raise     # the reference holds 24 values at a time, the self-hosted compiler has no such limit
+    rtraps += a == 'trap'
+    agree(body, 'register fuzz %d\n%s' % (i, body))
+
+# 3d. output through syscalls, and reading stdin
 echo = """
 static IN 4096
 fn main -> i64 !os
@@ -301,6 +393,8 @@ BAD = {
  'cont inside for': 'fn main -> i64\n  for i 0 3\n    cont\n  end\n  ret 0\nendfn\n',
  'no main': 'fn g -> i64\n  ret 0\nendfn\n',
  'duplicate function': 'fn main -> i64\n  ret 0\nendfn\nfn main -> i64\n  ret 0\nendfn\n',
+ 'duplicate static': 'static S 8\nstatic S 16\nfn main -> i64\n  ret 0\nendfn\n',
+ 'two values for one constant': 'const K 1\nconst K 2\nfn main -> i64\n  ret 0\nendfn\n',
  'too many parameter slots': 'fn g a:buf b:buf c:buf d:i64 -> i64\n  ret d\nendfn\nfn main -> i64\n  ret 0\nendfn\n',
 }
 BAD.update({
@@ -333,6 +427,9 @@ for what, prog in TRAPS.items():
 # 5. a bare-metal kernel: multiboot, its own switch to long mode, VGA text, port I/O, then QEMU power-off with the result
 import shutil
 booted = 'skipped (no qemu-system-x86_64)'
+rc, img, err = compile_with(SEED, 'target bare\n' + ''.join('static S%d 8\n' % i for i in range(1500))
+    + 'fn main -> i64 !hw\n  b = static S1499\n  st64 b 0 1\n  ret 0\nendfn\n')
+check(rc == 0 and len(img) > 32, 'a program with 1500 statics compiles: rc %d %s' % (rc, err))
 if shutil.which('qemu-system-x86_64'):
     rc, img, err = compile_with(SEED, open(os.path.join(ROOT, 'examples', 'bare', 'hello_kernel.p')).read())
     check(rc == 0 and img[:4] == bytes.fromhex('02b0ad1b'), 'kernel image with a multiboot header ' + err)
@@ -342,5 +439,5 @@ if shutil.which('qemu-system-x86_64'):
     check(r.returncode == (55 << 1 | 1) and r.stdout == b'Hello from P-Type\n', 'kernel boots in QEMU: rc %d %r' % (r.returncode, r.stdout))
     booted = 'booted in QEMU'
 
-print('selfhost: %d checks ok (fixpoint, %d programs, %d fuzz cases of which %d trap, %d rejections, %d traps, kernel %s)' % (
-    ok, len(CASES), NF, traps, len(BAD), len(TRAPS), booted))
+print('selfhost: %d checks ok (fixpoint, %d programs, %d fuzz cases of which %d trap, %d with registers of which %d trap, %d rejections, %d traps, kernel %s)' % (
+    ok, len(CASES), NF, traps, NF, rtraps, len(BAD), len(TRAPS), booted))

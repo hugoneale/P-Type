@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **`pc` keeps variables in registers.** The self-hosted compiler counts how often each name is used, puts the heaviest in registers, treats
+  names that hold one number or one static as constants, tests loop conditions at the bottom, moves traps out of the way, divides by
+  constants with a multiply and compiles short functions into the loops that call them. NeOS draws a full frame in 38 ms instead of 137 ms,
+  with identical pictures, and its image is 30 % smaller. `fx.p`'s `isqrt` starts at the number's highest digit and has no digit-dependent jump.
+  See `docs/OPTIMISATION.md`. The seed is rebuilt, the fixpoint holds and the reference toolchain gives the same bytes. New random tests for it
+  are in `tests/test_selfhost.py`. Code that waits for a device by counting rounds of a loop now waits a third as long: measure time instead.
+
+- **`pc`: a second static, mmio or different constant with the same name is error 22.** The later one silently took the place of the first,
+  for the code before it too. NeOS had six such pairs. The same constant twice with the same value is still fine.
+
+- **`pc`: programs with more than 512 statics.** The table of 2048 statics had a second one beside it (their kind) with 512 entries, so the
+  513th stopped the compiler with an illegal instruction and no message. Both hold 2048 now; seed rebuilt, fixpoint holds.
+
 - **Bare-metal images up to 5 MiB, and bigger compiler tables.** The x86-64 `target bare` layout moved the boot tables, the 256 KiB stack
   and the statics from 2 MiB to 6 MiB (`0x600000`, first static at `0x648000`), so code may now fill `0x100000`-`0x5fffff`
   (error 94 was at 1 MiB). The self-hosted compiler's own tables grew: 8 MiB of source and of output, 8000 functions (was 3000),

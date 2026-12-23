@@ -162,7 +162,7 @@ static BRK 262144
 static CFX 1048576
 static CAP 1024
 static NUMB 64
-static MKIND 512
+static MKIND 2048
 
 ; ---------------------------------------------------------------- cells, errors
 fn vget k:i64 -> i64

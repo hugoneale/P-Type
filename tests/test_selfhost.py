@@ -333,6 +333,9 @@ for what, prog in TRAPS.items():
 # 5. a bare-metal kernel: multiboot, its own switch to long mode, VGA text, port I/O, then QEMU power-off with the result
 import shutil
 booted = 'skipped (no qemu-system-x86_64)'
+rc, img, err = compile_with(SEED, 'target bare\n' + ''.join('static S%d 8\n' % i for i in range(1500))
+    + 'fn main -> i64 !hw\n  b = static S1499\n  st64 b 0 1\n  ret 0\nendfn\n')
+check(rc == 0 and len(img) > 32, 'a program with 1500 statics compiles: rc %d %s' % (rc, err))
 if shutil.which('qemu-system-x86_64'):
     rc, img, err = compile_with(SEED, open(os.path.join(ROOT, 'examples', 'bare', 'hello_kernel.p')).read())
     check(rc == 0 and img[:4] == bytes.fromhex('02b0ad1b'), 'kernel image with a multiboot header ' + err)

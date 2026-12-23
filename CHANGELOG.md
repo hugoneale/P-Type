@@ -9,6 +9,9 @@
   See `docs/OPTIMISATION.md`. The seed is rebuilt, the fixpoint holds and the reference toolchain gives the same bytes. New random tests for it
   are in `tests/test_selfhost.py`. Code that waits for a device by counting rounds of a loop now waits a third as long: measure time instead.
 
+- **`pc`: a second static, mmio or different constant with the same name is error 22.** The later one silently took the place of the first,
+  for the code before it too. NeOS had six such pairs. The same constant twice with the same value is still fine.
+
 - **`pc`: programs with more than 512 statics.** The table of 2048 statics had a second one beside it (their kind) with 512 entries, so the
   513th stopped the compiler with an illegal instruction and no message. Both hold 2048 now; seed rebuilt, fixpoint holds.
 

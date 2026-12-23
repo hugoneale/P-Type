@@ -393,6 +393,8 @@ BAD = {
  'cont inside for': 'fn main -> i64\n  for i 0 3\n    cont\n  end\n  ret 0\nendfn\n',
  'no main': 'fn g -> i64\n  ret 0\nendfn\n',
  'duplicate function': 'fn main -> i64\n  ret 0\nendfn\nfn main -> i64\n  ret 0\nendfn\n',
+ 'duplicate static': 'static S 8\nstatic S 16\nfn main -> i64\n  ret 0\nendfn\n',
+ 'two values for one constant': 'const K 1\nconst K 2\nfn main -> i64\n  ret 0\nendfn\n',
  'too many parameter slots': 'fn g a:buf b:buf c:buf d:i64 -> i64\n  ret d\nendfn\nfn main -> i64\n  ret 0\nendfn\n',
 }
 BAD.update({

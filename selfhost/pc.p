@@ -1562,6 +1562,14 @@ fn const1 !os
     call die 28
   end
   x = call cval 2
+  j = call findcon 1
+  if ge j 0
+    y = call cval 1
+    if ne x y
+      call die 22
+    end
+    ret
+  end
   c = static CON
   b = mul k 3
   a = call tstart 1
@@ -1594,6 +1602,11 @@ fn static1 mm:i64 !os
   end
   if ugt x 0x40000000
     call die 31
+  end
+  ; a second definition would silently take the place of the first
+  j = call findsta 1
+  if ge j 0
+    call die 22
   end
   ad = call vget VDATA
   c = static STA
@@ -4731,6 +4744,10 @@ fn mmio1 !os
   k = call vget VNSTA
   if uge k 2000
     call die 30
+  end
+  j = call findsta 1
+  if ge j 0
+    call die 22
   end
   ba = call cval 2
   x = call cval 3

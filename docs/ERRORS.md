@@ -57,7 +57,7 @@ Native code runs in a separate process. If it traps (the CPU stops it with an il
 - `p bundle FILE FN ARGS... -o bug.json` : source, arguments, forensic report and the command to replay it. Attach it to a bug report; an AI can reproduce it exactly.
 
 ## Codes
-`E-BOUNDS-LOAD E-BOUNDS-STORE E-SLICE E-DIV0 E-ASSERT E-TRAP E-STACK E-FTOI E-FUEL E-NATIVE-TRAP E-NESTED E-UNKNOWN-NAME E-TYPE-BUF E-ARITY E-CAPS E-NO-RET E-SLOTS E-BUF-SLOT E-SYNTAX E-MODULE E-GENERIC`.
+`E-BOUNDS-LOAD E-BOUNDS-STORE E-SLICE E-DIV0 E-ASSERT E-TRAP E-STACK E-FTOI E-FUEL E-NATIVE-TRAP E-NESTED E-UNKNOWN-NAME E-TYPE-BUF E-ARITY E-CAPS E-NO-RET E-SLOTS E-BUF-SLOT E-SYNTAX E-MODULE E-CONTRACT E-GENERIC`.
 
 ## Honest limits
 Names of locals are recovered from declarations by line, so a slot reused in two scopes can show the later name. Native trap replay needs the function to be deterministic and its host imports available (programs that use host imports are run on the VM). The checked VM is slow (it is a reference interpreter), so replays of long runs are limited by a 10-million-instruction budget (E-FUEL).

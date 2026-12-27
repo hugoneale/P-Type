@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Contract types: `time`, `conf`, `src`, `epi`, and `claim` records.** A value of one of the four can only be made by its own form
+  (`time(s)`, `conf(n)`, `src(Src.told, ref)`, `epi(Epi.stated)`), is carried by typed parameters, results and struct fields, and is refused
+  wherever a plain number is expected, and the other way round. A `claim` is a struct that always starts with a time, a source, a confidence
+  and an epistemic status and is written only by `know`, which refuses to leave any of them out. For NeOS Engram (roadmap E.1): a value
+  without a source or a confidence does not compile. The check is in the preprocessor (`compiler/pcon.py`); its output is core P-Type, so
+  the verifier and the self-hosted compiler are unchanged, and every existing source lowers to the same text as before. New error code
+  `E-CONTRACT`. `time`, `conf`, `epi`, `raw`, `src`, `srckind`, `srcref` can no longer be function names. See `docs/LANGUAGE.md`,
+  `examples/contracts.p` and `tests/test_contracts.py` (88 checks).
+
 - **`pc` keeps variables in registers.** The self-hosted compiler counts how often each name is used, puts the heaviest in registers, treats
   names that hold one number or one static as constants, tests loop conditions at the bottom, moves traps out of the way, divides by
   constants with a multiply and compiles short functions into the loops that call them. NeOS draws a full frame in 38 ms instead of 137 ms,

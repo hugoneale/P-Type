@@ -30,9 +30,9 @@ CMP = {'==': 'eq', '!=': 'ne', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge',
 CCS = set(CMP.values())
 FUNC2 = {'add', 'sub', 'mul', 'and', 'or', 'xor', 'shl', 'shr', 'sar', 'div', 'rem', 'udiv', 'urem',
          'rotl', 'rotr', 'rotl32', 'rotr32', 'fadd', 'fsub', 'fmul', 'fdiv', 'feq', 'flt', 'fle',
-         'f32add', 'f32sub', 'f32mul', 'f32div', 'min', 'max', 'umin', 'umax', 'shl32', 'shr32', 'sar32'}
+         'f32add', 'f32sub', 'f32mul', 'f32div', 'min', 'max', 'umin', 'umax', 'shl32', 'shr32', 'sar32', 'src'}
 FUNC1 = {'bswap32', 'bswap64', 'popcnt', 'fsqrt', 'itof', 'ftoi', 'f32sqrt', 'ftof32', 'f32tof', 'abs', 'len',
-         'u8', 'u16', 'u32', 'i8', 'i16', 'i32'}
+         'u8', 'u16', 'u32', 'i8', 'i16', 'i32', 'time', 'conf', 'epi', 'raw', 'srckind', 'srcref'}
 WIDTH = {'u8': ('8', ''), 'u16': ('16', ''), 'u32': ('32', ''), 'u64': ('64', ''), 'i64': ('64', ''),
          'i8': ('8', 's'), 'i16': ('16', 's'), 'i32': ('32', 's')}
 COMPOUND = {'+=': '+', '-=': '-', '*=': '*', '/=': '/', '%=': '%', '&=': '&', '|=': '|', '^=': '^', '<<=': '<<', '>>=': '>>'}

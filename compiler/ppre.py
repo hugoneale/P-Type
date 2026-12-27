@@ -10,9 +10,10 @@
   bytes NAME "text"             like table, one entry per byte, plus const NAME.len
   switch V / case N / default / endswitch
   design ... enddesign          dP block, extracted (not part of the P program)
+  claim Name f:8 end / know BUF Name BASE at=T src=S conf=C epi=E f=V     contract types: see pcon.py
 """
 import os, re, shlex
-import pexpr, pmo
+import pexpr, pmo, pcon
 from pcore import PError
 
 STD = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'std')
@@ -27,6 +28,7 @@ class Ctx:
         self.root, self.search = root, search
         self.designs, self.deps, self.loaded = [], [], {}
         self.imports = {}
+        self.con = pcon.Reg()          # contract types: typed signatures seen so far
 
 
 def project_root(d):
@@ -89,6 +91,7 @@ MODE = 'dev'   # dev | test | release; release removes `dassert` lines
 def expand(src, ctx, alias=None, fname='<input>'):
     """returns core-P text (a Text carrying line origins)"""
     structs, tmpn, macros = {}, 0, {}
+    ftypes, claims = {}, set()               # contract types of struct fields; the structs that are claims
     out = Out(fname, src.splitlines())
     lines = src.splitlines()
     meta = [(k + 1, l.strip()) for k, l in enumerate(lines)]
@@ -106,6 +109,7 @@ def expand(src, ctx, alias=None, fname='<input>'):
             lines[i:i] = low; meta[i:i] = [(n, meta[i - 1][1])] * len(low); continue
         t = s.replace(',', ' ').split()
         k = t[0]
+        if k == 'conchk' or '__as' in t: raise PError(f"line {n}: contract: '{k if k == 'conchk' else '__as'}' is the compiler's own mark for contract types and cannot be written in a program")
         if k == 'pragma':
             if len(t) >= 3 and t[1] == 'report': PRAGMAS['report'] = t[2]
             elif len(t) >= 3 and t[1] == 'mode': PRAGMAS['mode'] = t[2]
@@ -127,23 +131,57 @@ def expand(src, ctx, alias=None, fname='<input>'):
         if k == 'use':
             spec = t[1]; al = t[3] if len(t) >= 4 and t[2] == 'as' else spec.split('.')[-1]
             out.adopt(load_module(spec, al, ctx)); continue
-        if k == 'struct':
+        if k in ('struct', 'claim'):
+            if len(t) < 2: raise PError(f"line {n}: {k} NAME field:WIDTH ... end")
             name, fields = t[1], []
             for f in t[2:]:
-                if f != 'end': fn_, w = f.split(':'); fields.append((fn_, int(w)))
+                if f != 'end': fields.append(pcon.field(f, n))
             while t[-1] != 'end':
-                if i >= len(lines): raise PError(f"line {n}: struct {name} has no 'end'")
+                if i >= len(lines): raise PError(f"line {n}: {k} {name} has no 'end'")
                 ls = _strip(lines[i]); i += 1
                 if ls == 'end': break
                 for f in ls.replace(',', ' ').split():
-                    fn_, w = f.split(':'); fields.append((fn_, int(w)))
-            lay, size, al_ = _layout(fields, n)
+                    fields.append(pcon.field(f, n))
+            if k == 'claim':                 # a claim always starts with when, where from, how sure and what sort of knowledge
+                for f in fields:
+                    if f[0] in dict(pcon.HEADER): raise PError(f"line {n}: contract: claim {name} already has the field '{f[0]}': every claim starts with at, src, conf and epi")
+                fields = [(f, pcon.TYPES[ty], ty) for f, ty in pcon.HEADER] + fields
+                claims.add(name)
+            lay, size, al_ = _layout([(f, w) for f, w, _ in fields], n)
             structs[name] = {f: (o, w) for f, o, w in lay}
+            ftypes[name] = {f: ty for f, _, ty in fields if ty}
+            if ftypes[name]: ctx.con.used = True
             out.append(f'const {name}.size {size}')
             out.append(f'const {name}.align {al_}')
             for f, o, w in lay:
                 out.append(f'const {name}.{f} {o}')
             continue
+        if k == 'know':                      # know BUF Claim BASE at=T src=S conf=C epi=E field=V ... : the only way to write a claim
+            if len(t) < 4 or t[2] not in claims: raise PError(f"line {n}: contract: know BUF CLAIM BASE at=T src=S conf=C epi=E FIELD=VALUE ...{'' if len(t) < 3 else f' ({t[2]} is not a claim)'}")
+            buf, name, base, given = t[1], t[2], t[3], {}
+            for kv in t[4:]:
+                if '=' not in kv or not kv.split('=', 1)[1]: raise PError(f"line {n}: contract: in know, each value is FIELD=VALUE with no spaces, found '{kv}'")
+                f, v = kv.split('=', 1)
+                if f not in structs[name]: raise PError(f"line {n}: contract: claim {name} has no field '{f}' (has: {', '.join(structs[name])})")
+                if f in given: raise PError(f"line {n}: contract: claim {name}: '{f}' is given twice")
+                given[f] = v
+            miss = {'at': 'a time (at=...)', 'src': 'a source (src=...)', 'conf': 'a confidence (conf=...)', 'epi': 'an epistemic status (epi=...)'}
+            for f, _ in pcon.HEADER:
+                if f not in given: raise PError(f"line {n}: contract: claim {name} is written without {miss[f]}: a claim needs at, src, conf and epi, every time")
+            for f in structs[name]:
+                if f not in given: raise PError(f"line {n}: contract: claim {name} is written without its field '{f}': know writes the whole record")
+            for f, v in given.items():
+                if f in ftypes[name]: out.append(f'conchk {ftypes[name][f]} {v} {name}.{f}')
+            out += [f'__a = and {base} {max(w for _, w in structs[name].values()) - 1}', 'assert eq __a 0']
+            for f, v in given.items():
+                o, w = structs[name][f]; sh = {1: 0, 2: 1, 4: 2, 8: 3}[w]
+                if f in ftypes[name]: out.append(f'__k = raw {v}'); v = '__k'
+                out.append(f'__a = add {base} {o}')
+                if sh: out.append(f'__a = shr __a {sh}')
+                out.append(f'st{w * 8} {buf} __a {v}')
+            continue
+        if k == 'contract':
+            out.append(s); continue
         if k == 'enum':
             name, j = t[1], 0
             vals = [x for x in t[2:] if x != 'end']
@@ -345,14 +383,30 @@ def expand(src, ctx, alias=None, fname='<input>'):
         if k == 'endswitch':
             st = sw.pop(); out += ['end'] * st[1]; continue
         if len(t) == 6 and t[1] == '=' and t[2] == 'get' and '.' in t[4]:
-            sname, fld = t[4].split('.'); o, w = structs[sname][fld]
+            sname, fld = t[4].split('.'); o, w = _field_of(structs, sname, fld, n)
+            fty = ftypes.get(sname, {}).get(fld)
+            if fty:                          # a typed field: the bytes must be able to be one, then the value has the type
+                out += field_access(f'__g = ld{w*8}', t[3], o, w, t[5], sname, structs[sname], n, tmpn) + pcon.valid(fty, '__g')
+                out.append(f'{t[0]} = __as {fty} __g'); tmpn += 1; continue
             out += field_access(f'{t[0]} = ld{w*8}', t[3], o, w, t[5], sname, structs[sname], n, tmpn); tmpn += 1; continue
         if k == 'put' and len(t) == 5 and '.' in t[2]:
-            sname, fld = t[2].split('.'); o, w = structs[sname][fld]
-            out += field_access(f'st{w*8} {t[1]}', None, o, w, t[3], sname, structs[sname], n, tmpn, val=t[4]); tmpn += 1; continue
+            sname, fld = t[2].split('.'); o, w = _field_of(structs, sname, fld, n)
+            if sname in claims: raise PError(f"line {n}: contract: {sname} is a claim and is written whole with `know`, so that it always has its time, source, confidence and status: put cannot change one field")
+            fty = ftypes.get(sname, {}).get(fld); v = t[4]
+            if fty: out += [f'conchk {fty} {v} {sname}.{fld}', f'__k = raw {v}']; v = '__k'
+            out += field_access(f'st{w*8} {t[1]}', None, o, w, t[3], sname, structs[sname], n, tmpn, val=v); tmpn += 1; continue
         out.append(s)
-    text = Text('\n'.join(out) + '\n'); text.origins = out.o
+    res, org = pcon.check(list(out), out.o, fname, ctx.con)          # contract types: checked here, then gone
+    if ctx.con.used and alias is None and not getattr(ctx, 'con_prelude', False) and not fname.startswith('lib/'):
+        ctx.con_prelude = True; res, org = pcon.prelude(res, org, fname)
+    text = Text('\n'.join(res) + '\n'); text.origins = org
     return text
+
+
+def _field_of(structs, sname, fld, n):
+    if sname not in structs: raise PError(f"line {n}: unknown struct '{sname}'")
+    if fld not in structs[sname]: raise PError(f"line {n}: struct {sname} has no field '{fld}' (has: {', '.join(structs[sname])})")
+    return structs[sname][fld]
 
 
 def field_access(op, buf, off, w, base, sname, fields, n, tmpn, val=None):
@@ -394,8 +448,11 @@ def load_module(spec, alias, ctx):
     ctx.loaded[key] = True
     ctx.deps.append(path)
     sub = Ctx(os.path.dirname(path), ctx.search + [ctx.root, os.path.join(ctx.root, 'p_modules')]); sub.imports = ctx.imports
+    sub.con = ctx.con; before = set(ctx.con.sigs)
     src = open(path).read()
     text = expand(src, sub, alias, path)
+    for f in set(ctx.con.sigs) - before:              # typed functions of the module, under the names its users call
+        ctx.con.sigs[f'{alias}.{f}'] = ctx.con.sigs[f'{alias}__{f}'] = ctx.con.sigs[f]
     ctx.deps += sub.deps
     ctx.designs += sub.designs
     # namespace: fn names and consts get alias__ / alias. prefixes, host imports stay global

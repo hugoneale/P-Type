@@ -388,5 +388,53 @@ verifier runs. The full explanation, with examples, is in [FAMILY.md](FAMILY.md)
 | `x = query AGG BUF Struct[.field] [where Struct.f CC V [and ...]]` | qP | one loop over the struct array (AGG: count, sum, min, max, first) |
 | `.xp` script with top-level statements, `say "text"`, `print X` | xP | `fn main -> i64 !os` around the statements; run with `p x` |
 
+## Contract types: time, confidence, source, epistemic status
+
+Four kinds of value that a program cannot make by accident, and a record, the `claim`, that cannot be written
+without all four. They are for anything that holds knowledge about a person or the world, where a number with no
+origin is a bug: a memory, a sensor reading, a prediction, a line of an audit log. The check is done by the
+preprocessor ([`compiler/pcon.py`](../compiler/pcon.py)); afterwards every one is a plain `i64`, so the
+verifier, the back ends and the self-hosted compiler are unchanged and the types cost nothing at run time.
+
+| type | means | made with | bytes in a record |
+|---|---|---|---|
+| `time` | when: seconds since 1970-01-01 UTC. `Time.unknown` (0) says it is not known | `time(secs)` | 8 |
+| `conf` | how sure, 0 to 1000 (`Conf.max`) | `conf(n)`; a constant out of range is refused, a variable out of range traps | 2 |
+| `src` | where from: a kind and a reference number below 2^56 | `src(Src.told, ref)`. Kinds: `Src.told noticed document sensor model derived system peer` | 8 |
+| `epi` | what sort of knowledge | `epi(Epi.stated)`. Statuses: `Epi.stated observed inferred predicted superseded retracted` | 1 |
+
+```p
+claim Fact id:4 words:8 end                  ; always starts with at:time src:src conf:conf epi:epi
+struct Audit at:time who:src what:4 end      ; a plain struct may have typed fields too
+
+fn noticed b:buf base id now:time c:conf     ; parameters and results carry the type
+  s = src(Src.noticed, id)
+  e = epi(Epi.inferred)
+  know b Fact base at=now src=s conf=c epi=e id=id words=0
+endfn
+
+fn solid b:buf base -> i64                   ; sure enough, and not a guess
+  c = get b Fact.conf base
+  if c < conf(800)
+    ret 0
+  end
+  ret 1
+endfn
+```
+
+**What is refused at compile time** (code `E-CONTRACT`, with the line):
+
+- `know` without `at=`, `src=`, `conf=` or `epi=`, without one of the claim's own fields, or with a value of the wrong kind in any of them. `know` is the only statement that writes a claim: `put` on a claim's field is refused.
+- A plain number where a typed value goes, and a typed value where a plain number goes: in a typed field, as an argument, as a result, in arithmetic, in a store, in a comparison. `if c > 500` is refused; `if c > conf(500)` is the comparison. A source or a status can only be compared with `==` and `!=`.
+- A typed value passed to a function that does not declare it. A function in a file that is compiled separately is declared with `contract fn name c:conf t:time -> src`, which produces no code.
+- A name that held one kind being given another. A name keeps its kind for the whole function (stricter than for plain names, which end with their block).
+- A source kind or a status written as a number, or one that does not exist.
+
+**Taking the number out** is always written down: `raw(x)` gives the number of any typed value, `srckind(s)` and `srcref(s)` the two parts of a source. A search for `raw(` finds every place where a program stops tracking where a value came from.
+
+**At run time** a typed field read with `get` is checked before it has its type: a confidence over 1000, a source whose kind is not one of the eight or a status that is not one of the six traps. Zeroed memory is therefore never a claim.
+
+**What this does not do.** A claim lives in a `buf`, and a `buf` is bytes: a plain `st64` into the same buffer is not stopped, which is why reads are checked. The types say that a source and a confidence were given, not that they are true: `conf(Conf.max)` on a guess compiles. And `time`, `conf`, `epi`, `raw`, `src`, `srckind` and `srcref` followed by `(` are now these forms, not calls, so a function cannot have one of those names. Example and tests: [`examples/contracts.p`](../examples/contracts.p), `tests/test_contracts.py`.
+
 ## Binary format
 Programs that use any of this are written as **PTH2** (PTH1 plus a region table and function-pointer tables, and new opcodes); PTH1 files still load. The decoder and verifier reject corrupt input (tested with 400 corrupted binaries).

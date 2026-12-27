@@ -18,6 +18,7 @@ MODE_DEFAULT = {'dev': 'verbose', 'test': 'verbose', 'release': 'min'}
 
 # code -> (regex on the message, meaning, typical fixes)
 CATALOG = {
+    'E-CONTRACT': (r'contract: ', 'A time, confidence, source or epistemic status was missing, or was used as a plain number (or a plain number as one). A claim is written only with `know`, with all four.', ['make the value with time(s), conf(n), src(Src.told, ref) or epi(Epi.stated)', 'give the function a typed parameter or result: fn f c:conf -> src', 'take the number out on purpose with raw(x)']),
     'E-BOUNDS-LOAD': (r'out of bounds load', 'A load read past the end of a buffer (the index counts elements of the access width, not bytes).', ['loop to `len s` shifted by log2(width): n = shr (len s) 3 for 64-bit', 'check the index before the load', 'slice a window first and index into it']),
     'E-BOUNDS-STORE': (r'out of bounds store', 'A store wrote past the end of a buffer.', ['size the output buffer in the caller', 'compare the index with `len` first', 'use `std.mem.copy`, which clamps']),
     'E-SLICE': (r'slice out of bounds', '`slice buf off n` needs off <= len and n <= len - off.', ['compute n = sub len off first', 'clamp with umin']),

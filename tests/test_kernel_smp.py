@@ -90,9 +90,9 @@ rc, out, err = compile_with("target user\nfn main -> i64\n  r = syscall 1\n  ret
 check(rc != 0, 'syscall needs !os in user programs too')
 rc, out, err = compile_with("fn a -> i64\n  ret 1\nendfn\ntarget user\nfn main -> i64\n  ret 1\nendfn\n")
 check(rc != 0 and 'pc: error' in err, 'target must come first')
-big = "target user\nstatic B 20000000\nfn main -> i64\n  ret 1\nendfn\n"
+big = "target user\nstatic B 140000000\nfn main -> i64\n  ret 1\nendfn\n"
 rc, out, err = compile_with(big)
-check(rc != 0, 'more than 16 MiB of statics is refused')
+check(rc != 0, 'more than 128 MiB of statics is refused')
 
 # the same user program as a Linux program would use `syscall`: the plain target is unchanged
 rc, lin, err = compile_with(USER.replace('target user\n', ''))

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A `target user` program may have 128 MiB of statics** (was 16). NeOS moves its apps out of the kernel (roadmap 3.3), and the Image
+  Viewer, which works a photo out in its own process, needs 80 MiB. One number in `selfhost/pc.p`; the seed is rebuilt and the fixpoint
+  holds. A program with more is still refused with error 94 (`tests/test_kernel_smp.py`).
+
 - **Contract types: `time`, `conf`, `src`, `epi`, and `claim` records.** A value of one of the four can only be made by its own form
   (`time(s)`, `conf(n)`, `src(Src.told, ref)`, `epi(Epi.stated)`), is carried by typed parameters, results and struct fields, and is refused
   wherever a plain number is expected, and the other way round. A `claim` is a struct that always starts with a time, a source, a confidence

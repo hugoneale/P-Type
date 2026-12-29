@@ -5,7 +5,7 @@
  "area": "Self-hosted compiler",
  "why": "pc builds NeOS and is 1.50 times C. SHA-256 (1.81), sorting (1.28) and recursion (2.96) lose most, to values kept in memory and to extra jumps.",
  "what": "Values that live between two calls use the registers a call may change. Leaving a loop is one jump, a function that returns at once skips its frame, and sums, 32-bit rotations and stores of constants take one instruction.",
- "state": "trying",
+ "state": "proved",
  "started": "2026-12-29",
  "tried": [
   {
@@ -364,5 +364,5 @@
    }
   ]
  },
- "pr": null
+ "pr": "https://github.com/hugoneale/P-Type/pull/17"
 }

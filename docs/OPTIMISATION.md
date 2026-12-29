@@ -133,7 +133,8 @@ reads the program once and writes machine code as it goes, with a short first lo
   which cost no save and restore. The rest stay in stack slots.
 - **A last self call** whose result is only added to something (`x = call f ..`, `r = add y x`, `ret r`; also `mul`, `xor`, `or`, `and`)
   is a jump back to the start, with what was added kept in a running value. fib(38): 331 to 200 ms, and it needs a stack only for the
-  other call. `tests/test_pc_accum.py` compares 400 random functions of that shape, and near misses of it, with the reference machine.
+  other call. A function whose only `ret` is that last one never ends, so it stays a call and still runs into the stack check.
+  `tests/test_pc_accum.py` compares 400 random functions of that shape, and near misses of it, with the reference machine.
 - **Constants.** A name that only ever holds one number, or one static buf, is that number: no register, no memory, and
   the bounds check of a static buf compares with a constant. A check with a constant index is decided while compiling.
 - **Loops** test their condition again at the bottom, so a round has one jump.

@@ -114,4 +114,9 @@ for body, why in (('  z = sub y x\n  ret z', 'the order of sub matters'), ('  z 
     r = native(f'fn f n:i64 -> i64\n  if lt n 1\n    ret 9\n  end\n  y = or n 1\n  m = sub n 1\n  x = call f m\n{body}\nendfn\n' + main_of([[DEEP]]), 'deep')
     check(r[0] == 'trap', f'{why}: {r}')
 
+# a function with no other way out never ends: it stays a call and runs into the stack check, it does not turn into a loop that hangs
+for op in ACC:
+    r = native(f'fn f n:i64 -> i64\n  x = call f n\n  z = {op} x 1\n  ret z\nendfn\n' + main_of([[1]]), 'deep')
+    check(r[0] == 'trap', f'endless recursion with {op} must trap: {r}')
+
 print(f'pc_accum: {ok} checks ok ({len(done)} random functions)')

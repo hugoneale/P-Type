@@ -188,6 +188,8 @@ const VANN 52
 const VASL 53
 const VATK 54
 const VATOP 55
+; `ret` lines of the function so far
+const VARETS 56
 ; a function of at most INLMAX statements (a call counts as three) is compiled into the loops that call it, up to three deep; outside
 ; loops only one of INLMIN statements, where a copy is about as long as a call
 const INLMAX 24
@@ -2063,6 +2065,7 @@ fn prescan !os
   call vset VLVL 0
   call vset VLEAF 1
   call vset VASTA 0
+  call vset VARETS 0
   fi = call vget VCURFN
   call scanparams fi
   call scanbody
@@ -2211,6 +2214,7 @@ endfn
 
 ; Does the function end in `y = call itself ...`, `r = add x y`, `ret r`? Then the call becomes a jump to the start: x is added to a
 ; running value, which every other `ret` adds to its own. Also for mul, xor, and, or: any order of these gives the same bits.
+; Not when that `ret` is the function's only one: such a function never ends, and has to run into the stack check.
 ; VASTA 1, 2, 3 after each of the lines, 4 when `endfn` follows. The running value's row is named by the text `y = call`, which no
 ; variable can have.
 fn acclook v:i64 nt:i64
@@ -2220,6 +2224,11 @@ fn acclook v:i64 nt:i64
   end
   st = call vget VASTA
   call vset VASTA 0
+  if eq v K_RET
+    x = call vget VARETS
+    x = add x 1
+    call vset VARETS x
+  end
   x = call vget VLOOPS
   y = call vget VIFS
   x = or x y
@@ -2228,7 +2237,11 @@ fn acclook v:i64 nt:i64
   end
   if eq st 3
     if eq v K_ENDFN
-      call vset VASTA 4
+      ; a function whose only `ret` is the last one never ends: it stays a call, so that it runs into the stack check
+      x = call vget VARETS
+      if uge x 2
+        call vset VASTA 4
+      end
       ret
     end
   end

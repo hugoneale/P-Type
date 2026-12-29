@@ -94,7 +94,7 @@ The core form (one operation per line) is what the verifier, the optimiser and t
 read. The **compact form** is what people and AI models should write: the preprocessor lowers it to the
 core form first ([`compiler/pexpr.py`](../compiler/pexpr.py)), so it cannot change what a program is
 allowed to do. The benchmark kernels in compact form ([`examples/bench_compact.p`](../examples/bench_compact.p))
-are 33 % fewer tokens than the same algorithms in C and give identical results.
+are 16 % fewer model tokens than the same algorithms in C ([BENCHMARKS.md](BENCHMARKS.md)) and give identical results.
 
 | compact | core form |
 |---|---|

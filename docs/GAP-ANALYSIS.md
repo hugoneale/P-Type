@@ -48,7 +48,7 @@ Ordered by how much it hurts:
 - One source file can contain the program and its dP interface.
 
 ## What P-Type is not
-It does not beat C on speed. It is within 1.0 to 3.2 times of C on the measured kernels. It is a small, strict systems language, not yet a general-purpose one: expect to write more lines, not fewer, than Python or Rust for anything that wants dynamic data.
+It does not beat C on speed. It is within 1.0 to 3.2 times of C on the measured kernels ([BENCHMARKS.md](BENCHMARKS.md)). It is a small, strict systems language, not yet a general-purpose one: expect to write more lines, not fewer, than Python or Rust for anything that wants dynamic data.
 
 ## Suggested order of work
 1. `static` data and `!hw` capability (unblocks a bootable kernel skeleton).

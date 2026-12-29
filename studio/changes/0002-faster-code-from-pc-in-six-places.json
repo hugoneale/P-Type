@@ -23,12 +23,12 @@
  ],
  "proof": {
   "kind": "improve",
-  "base": "04487d2",
-  "commit": "4db98ca",
-  "content": "15e90f4629402157",
-  "files": 6,
-  "when": "2026-12-29T18:28Z",
-  "seconds": 261,
+  "base": "22d3b19",
+  "commit": "08a1a01",
+  "content": "c2e5007d996e4d10",
+  "files": 9,
+  "when": "2026-12-29T18:33Z",
+  "seconds": 278,
   "ok": true,
   "checks": [
    {
@@ -36,14 +36,17 @@
     "title": "Protected parts",
     "state": "pass",
     "line": "Verifier, tests and benchmarks untouched",
-    "seconds": 0.2,
+    "seconds": 0.1,
     "details": {
      "files": [
       "CHANGELOG.md",
       "bootstrap/pc-x86_64",
       "docs/OPTIMISATION.md",
       "selfhost/pc.p",
+      "studio/changes/0001-turn-the-last-self-call-into-a-loop-in-pc.json",
       "studio/changes/0002-faster-code-from-pc-in-six-places.json",
+      "studio/data/experiments.jsonl",
+      "studio/data/scores.jsonl",
       "tests/test_pc_fast.py"
      ],
      "verifier_changed": false,
@@ -63,7 +66,7 @@
     "title": "Compiled programs",
     "state": "pass",
     "line": "3 of 91 compiled programs changed",
-    "seconds": 1.3,
+    "seconds": 1.8,
     "details": {
      "compared": 91,
      "different": [
@@ -78,7 +81,7 @@
     "title": "Tests",
     "state": "pass",
     "line": "24 suites pass",
-    "seconds": 65.0,
+    "seconds": 63.4,
     "details": {
      "suites": [
       {
@@ -209,17 +212,17 @@
     "id": "stress",
     "title": "Hostile input",
     "state": "pass",
-    "line": "149,174 broken programs and 1,623 random ones, no failures",
-    "seconds": 21.6,
+    "line": "171,428 broken programs and 1,566 random ones, no failures",
+    "seconds": 21.7,
     "details": {
-     "A parser soup inputs": 145699,
-     "B mutants": 3475,
-     "B rejected cleanly": 3118,
-     "B valid mutants": 357,
-     "B VM runs": 4485,
-     "B VM-vs-native comparisons": 144,
-     "C optimiser VM comparisons": 1623,
-     "C optimised-native comparisons": 344,
+     "A parser soup inputs": 168217,
+     "B mutants": 3211,
+     "B rejected cleanly": 2882,
+     "B valid mutants": 329,
+     "B VM runs": 4135,
+     "B VM-vs-native comparisons": 133,
+     "C optimiser VM comparisons": 1566,
+     "C optimised-native comparisons": 330,
      "C instructions removed by the optimiser": "0.1%",
      "D verified mutants": 64,
      "D native runs": 64,
@@ -232,8 +235,8 @@
     "id": "speed",
     "title": "Speed",
     "state": "pass",
-    "line": "Faster: SHA-256 (pc) 23%, Sorting (pc) 13%, Recursion (pc) 12%",
-    "seconds": 172.2,
+    "line": "Faster: SHA-256 (pc) 26%, Recursion (pc) 16%, Sorting (pc) 12%",
+    "seconds": 190.2,
     "details": {
      "runs": 9,
      "noise": 0.03,
@@ -241,120 +244,120 @@
       {
        "kernel": "hash",
        "compiler": "ref",
-       "C": 364.7,
-       "before": 368.2,
-       "after": 365.0,
+       "C": 368.1,
+       "before": 360.4,
+       "after": 363.5,
        "same_code": true,
        "change": 0.0
       },
       {
        "kernel": "hash",
        "compiler": "pc",
-       "C": 364.7,
-       "before": 366.5,
-       "after": 368.2,
+       "C": 368.1,
+       "before": 364.7,
+       "after": 369.7,
        "same_code": false,
-       "change": 0.0046
+       "change": 0.0137
       },
       {
        "kernel": "fib",
        "compiler": "ref",
-       "C": 74.8,
-       "before": 183.6,
-       "after": 181.8,
+       "C": 68.2,
+       "before": 184.0,
+       "after": 190.6,
        "same_code": true,
        "change": 0.0
       },
       {
        "kernel": "fib",
        "compiler": "pc",
-       "C": 74.8,
-       "before": 214.6,
-       "after": 187.8,
+       "C": 68.2,
+       "before": 208.3,
+       "after": 170.2,
        "same_code": false,
-       "change": -0.1249
+       "change": -0.1624
       },
       {
        "kernel": "sieve",
        "compiler": "ref",
-       "C": 231.7,
-       "before": 307.4,
-       "after": 315.8,
+       "C": 260.9,
+       "before": 327.8,
+       "after": 346.6,
        "same_code": true,
        "change": 0.0
       },
       {
        "kernel": "sieve",
        "compiler": "pc",
-       "C": 231.7,
-       "before": 299.3,
-       "after": 300.2,
+       "C": 260.9,
+       "before": 320.9,
+       "after": 340.8,
        "same_code": false,
-       "change": 0.003
+       "change": 0.0
       },
       {
        "kernel": "sha",
        "compiler": "ref",
-       "C": 145.5,
-       "before": 301.9,
-       "after": 313.2,
+       "C": 136.8,
+       "before": 289.0,
+       "after": 284.9,
        "same_code": true,
        "change": 0.0
       },
       {
        "kernel": "sha",
        "compiler": "pc",
-       "C": 145.5,
-       "before": 251.1,
-       "after": 192.5,
+       "C": 136.8,
+       "before": 251.3,
+       "after": 186.2,
        "same_code": false,
-       "change": -0.2334
+       "change": -0.2591
       },
       {
        "kernel": "qsort",
        "compiler": "ref",
-       "C": 200.4,
-       "before": 233.2,
-       "after": 228.5,
+       "C": 196.1,
+       "before": 218.4,
+       "after": 216.5,
        "same_code": true,
        "change": 0.0
       },
       {
        "kernel": "qsort",
        "compiler": "pc",
-       "C": 200.4,
-       "before": 269.9,
-       "after": 232.7,
+       "C": 196.1,
+       "before": 251.5,
+       "after": 220.9,
        "same_code": false,
-       "change": -0.1282
+       "change": -0.1217
       },
       {
        "kernel": "matmul",
        "compiler": "ref",
-       "C": 62.3,
-       "before": 97.9,
-       "after": 87.0,
+       "C": 60.9,
+       "before": 82.8,
+       "after": 85.0,
        "same_code": true,
        "change": 0.0
       },
       {
        "kernel": "matmul",
        "compiler": "pc",
-       "C": 62.3,
-       "before": 85.6,
-       "after": 81.2,
+       "C": 60.9,
+       "before": 82.1,
+       "after": 81.0,
        "same_code": false,
-       "change": 0.0
+       "change": -0.0134
       }
      ],
      "gap": {
       "base": {
-       "ref": 1.523,
-       "pc": 1.511
+       "ref": 1.483,
+       "pc": 1.509
       },
       "candidate": {
-       "ref": 1.499,
-       "pc": 1.369
+       "ref": 1.508,
+       "pc": 1.372
       }
      }
     }

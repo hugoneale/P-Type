@@ -190,6 +190,8 @@ const VATK 54
 const VATOP 55
 ; `ret` lines of the function so far
 const VARETS 56
+; calls seen by `prescan` (their times are in CALLT; more than 4096 counts as a call on every line)
+const VNCALL 57
 ; a function of at most INLMAX statements (a call counts as three) is compiled into the loops that call it, up to three deep; outside
 ; loops only one of INLMIN statements, where a copy is about as long as a call
 const INLMAX 24
@@ -219,6 +221,8 @@ static IAR 2048
 static PICK 196608
 static SLT 131072
 static TRP 131072
+static CALLT 32768
+static EPAR 256
 
 ; ---------------------------------------------------------------- cells, errors
 fn vget k:i64 -> i64
@@ -887,6 +891,34 @@ fn shiftimm ext:i64 reg:i64 n:i64
   end
 endfn
 
+; mov reg32, reg32: keeps the low half, clears the high one
+fn low32 reg:i64
+  if uge reg 8
+    call e1 69
+  end
+  call e1 137
+  call rrmod reg reg
+endfn
+
+; the same for 64 bits (wide 8) or for the low 32 bits (wide 0), where a count of 0 still clears the high half
+fn shiftimm2 ext:i64 reg:i64 n:i64 wide:i64
+  if ne wide 0
+    call shiftimm ext reg n
+  else
+    n = and n 31
+    if eq n 0
+      call low32 reg
+    else
+      rx = shr reg 3
+      rx = add rx 64
+      call e1 rx
+      call e1 193
+      call rrmod reg ext
+      call e1 n
+    end
+  end
+endfn
+
 ; what a slot is: f_ 0 its register + 1, 1 registers + 1 holding length >> 1, 2, 3 (one byte each), 2 constant flag, 3 constant value
 fn sget slot:i64 f_:i64 -> i64
   l = static SLT
@@ -1052,9 +1084,19 @@ fn aluk ext:i64 reg:i64 k:i64 x:i64
         call riop ext reg x
       end
     else
-      call ldimm 1 x
-      o8 = add o8 1
-      call rrop o8 reg 1
+      z = 0
+      if eq ext 4
+        if eq x 0xffffffff
+          z = 1
+        end
+      end
+      if ne z 0
+        call low32 reg
+      else
+        call ldimm 1 x
+        o8 = add o8 1
+        call rrop o8 reg 1
+      end
     end
   end
   if eq k 1
@@ -1076,6 +1118,15 @@ endfn
 
 ; condition token -> second byte of the near jcc (0x80 | cc)
 fn ccode i:i64 -> i64 !os
+  r = call ccode0 i
+  if eq r 0
+    call die 11
+  end
+  ret r
+endfn
+
+; the same, 0 when token i is no comparison
+fn ccode0 i:i64 -> i64
   v = call tv i
   r = 0
   if eq v K_EQ
@@ -1107,9 +1158,6 @@ fn ccode i:i64 -> i64 !os
   end
   if eq v K_UGT
     r = 135
-  end
-  if eq r 0
-    call die 11
   end
   ret r
 endfn
@@ -1219,6 +1267,7 @@ fn bpush kind:i64 a:i64 -> i64 !os
   call bset k 1 nl
   call bset k 2 a
   call bset k 3 0
+  call bset k 4 0
   call bset k 5 0
   ns = call vget VNSLOT
   call bset k 12 ns
@@ -1263,6 +1312,72 @@ fn backcond k:i64
     a = call bget k f
     st32 t g a
   end
+endfn
+
+; the condition last compared (kept as tokens 26, 27, 28 by `onlybreak`) ends loop block k: `end` tests it again and jumps back when
+; it does not hold
+fn backcond2 k:i64
+  t = static TOK
+  h = call here
+  call bset k 5 h
+  call bset k 4 1
+  for n 0 3
+    g = add n n
+    g = add g 52
+    f = add n n
+    f = add f 6
+    a = ld32 t g
+    call bset k f a
+    g = add g 1
+    f = add f 1
+    a = ld32 t g
+    call bset k f a
+  end
+endfn
+
+; Are the next two lines `break` and `end`? Then they are taken (1). Otherwise nothing is read (0). The `if` line's tokens 1, 2, 3 are
+; kept as tokens 26, 27, 28.
+fn onlybreak -> i64 !os
+  t = static TOK
+  for n 2 8
+    g = add n 50
+    a = ld32 t n
+    st32 t g a
+  end
+  ps = call vget VPOS
+  ln = call vget VLINE
+  r = 0
+  ok = call nextline
+  if ne ok 0
+    nt = call vget VNTOK
+    v = call tv 0
+    if eq nt 1
+      if eq v K_BREAK
+        ok = call nextline
+        if ne ok 0
+          nt = call vget VNTOK
+          v = call tv 0
+          if eq nt 1
+            if eq v K_END
+              r = 1
+            end
+          end
+        end
+      end
+    end
+  end
+  if eq r 0
+    call vset VPOS ps
+    call vset VLINE ln
+  end
+  ret r
+endfn
+
+; the near jcc whose hole is at p gets condition c
+fn setcc p:i64 c:i64
+  o = static OUT
+  p = sub p 1
+  st8 o p c
 endfn
 
 fn jccback c:i64 to:i64
@@ -1645,6 +1760,162 @@ fn static1 mm:i64 !os
 endfn
 
 ; ---------------------------------------------------------------- pass 2: functions
+; what token i is for `earlyexit`: 1 a number parameter (VOV its register), 0 a constant (VOV its value), -1 anything else
+fn eopk i:i64 np:i64 -> i64 !os
+  l = static EPAR
+  a = call tstart i
+  n = call tlen i
+  r = -1
+  for j 0 np
+    g = mul j 3
+    b = ld64 l g
+    g = add g 1
+    m = ld64 l g
+    q = call same a n b m
+    if ne q 0
+      g = add g 1
+      x = ld64 l g
+      call vset VOV x
+      r = 1
+      break
+    end
+  end
+  if lt r 0
+    con = call isnum i
+    if eq con 0
+      c = call findcon i
+      if ge c 0
+        con = 1
+      end
+    end
+    if ne con 0
+      x = call cval i
+      call vset VOV x
+      r = 0
+    end
+  end
+  ret r
+endfn
+
+; A function that begins `if CC a b` / `ret [v]` / `end`, with parameters and constants only, gets that test once more before anything
+; else: when it holds the function returns without a frame, a stack check or a saved register. The three lines are compiled as usual
+; after it. Called on the `fn` line, which is read again at the end.
+fn earlyexit !os
+  l = static EPAR
+  nt = call vget VNTOK
+  back = call tstart 0
+  ln = call vget VLINE
+  np = 0
+  rg = 0
+  for i 2 nt
+    col = call colon i
+    if ge col 0
+      ta = call tstart i
+      tn = call tlen i
+      ca = add ta col
+      ca = add ca 1
+      cn = sub tn col
+      cn = sub cn 1
+      pv = call pack ca cn
+      if eq pv K_BUF
+        rg = add rg 2
+      else
+        if ult rg 6
+          g = mul np 3
+          st64 l g ta
+          g = add g 1
+          st64 l g col
+          g = add g 1
+          r = call argreg rg
+          st64 l g r
+          np = add np 1
+        end
+        rg = add rg 1
+      end
+    end
+  end
+  good = 0
+  c = 0
+  ra = 0
+  kb = 0
+  xb = 0
+  kv = -1
+  xv = 0
+  ok = call nextline
+  if ne ok 0
+    nt = call vget VNTOK
+    v = call tv 0
+    if eq nt 4
+      if eq v K_IF
+        c = call ccode0 1
+        ka = call eopk 2 np
+        ra = call vget VOV
+        kb = call eopk 3 np
+        xb = call vget VOV
+        if ne c 0
+          if eq ka 1
+            if ge kb 0
+              good = 1
+              if eq kb 0
+                good = call fits32 xb
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  if ne good 0
+    good = 0
+    ok = call nextline
+    if ne ok 0
+      nt = call vget VNTOK
+      v = call tv 0
+      if eq v K_RET
+        if eq nt 1
+          good = 1
+        end
+        if eq nt 2
+          kv = call eopk 1 np
+          xv = call vget VOV
+          if ge kv 0
+            good = 1
+          end
+        end
+      end
+    end
+  end
+  if ne good 0
+    good = 0
+    ok = call nextline
+    if ne ok 0
+      nt = call vget VNTOK
+      v = call tv 0
+      if eq nt 1
+        if eq v K_END
+          good = 1
+        end
+      end
+    end
+  end
+  if ne good 0
+    ; cmp a, b ; jncc over ; [mov rax, v] ; ret ; over:
+    call aluk 7 ra kb xb
+    c = sub c 16
+    c = xor c 1
+    at = call jshort c
+    if ge kv 0
+      call ldopk kv xv 0
+    end
+    call e1 195
+    call patch8 at
+  end
+  call vset VPOS back
+  ln = sub ln 1
+  call vset VLINE ln
+  ok = call nextline
+endfn
+
 fn beginfn !os
   inf = call vget VINFN
   if ne inf 0
@@ -1659,6 +1930,9 @@ fn beginfn !os
   fk = call fget fi 8
   call prescan
   call pickregs fk
+  if eq fk 0
+    call earlyexit
+  end
   um = call vget VUMASK
   ns = popcnt um
   call vset VNLOC 0
@@ -2064,6 +2338,7 @@ fn prescan !os
   call vset VKINDS 0
   call vset VLVL 0
   call vset VLEAF 1
+  call vset VNCALL 0
   call vset VASTA 0
   call vset VARETS 0
   fi = call vget VCURFN
@@ -2545,6 +2820,57 @@ fn scanbody !os
   end
 endfn
 
+; the line being looked at calls out: the registers a call may change do not keep their values over it. sys 1: a system call or an
+; interrupt, which takes its arguments in other registers than a call does
+fn callnow sys:i64
+  call vset VLEAF 0
+  l = static CALLT
+  n = call vget VNCALL
+  if ult n 4096
+    t = call vget VTIME
+    t = shl t 1
+    t = or t sys
+    st64 l n t
+  end
+  if ule n 4096
+    n = add n 1
+    call vset VNCALL n
+  end
+endfn
+
+; 1 when no call is made after time a and up to time b. A call at time a itself gives the variable its first value, which arrives after
+; the call is over: nothing can use a variable on the line that first assigns it.
+; 2 when the only one is a plain call at time b: the variable is last used as its argument, so it can live in a register that a call
+; may change and that carries no argument (r10, r11).
+fn nocall a:i64 b:i64 -> i64
+  l = static CALLT
+  n = call vget VNCALL
+  r = 1
+  if ugt n 4096
+    r = 0
+    n = 0
+  end
+  for i 0 n
+    t = ld64 l i
+    sys = and t 1
+    t = shr t 1
+    if gt t a
+      if lt t b
+        r = 0
+        break
+      end
+      if eq t b
+        r = 2
+        if ne sys 0
+          r = 0
+          break
+        end
+      end
+    end
+  end
+  ret r
+endfn
+
 ; one statement that is not a loop
 fn scanline v:i64 nt:i64 !os
   w = call useweight
@@ -2589,14 +2915,14 @@ fn scanline v:i64 nt:i64 !os
         end
       end
     end
-    call vset VLEAF 0
+    call callnow 0
     i = add i 1
   end
   if eq op K_SYSCALL
-    call vset VLEAF 0
+    call callnow 1
   end
   if eq op K_INT
-    call vset VLEAF 0
+    call callnow 1
   end
   if eq op K_STATIC
     i = nt
@@ -2778,12 +3104,24 @@ fn pickreg x:i64 w:i64 um:i64 ng:i64 -> i64
   a = call cget j 24
   b = call cget j 25
   leaf = call vget VLEAF
+  if eq leaf 0
+    ; between two calls a variable can use the registers a call may change, as in a function without calls
+    leaf = call nocall a b
+  end
   r = -1
   p = 6
-  if ne leaf 0
+  if eq leaf 1
     p = -1
   end
+  if eq leaf 2
+    p = 0
+  end
   while lt p 11
+    if eq leaf 2
+      if eq p 2
+        p = 6
+      end
+    end
     own = 0
     c = 0
     if lt p 0
@@ -3982,7 +4320,8 @@ fn memop p0:i64 rx:i64 op0:i64 op:i64 reg:i64 k:i64
     wide = 0
     if ne disp 0
       wide = 2
-      if ult disp 128
+      x = add disp 128
+      if ult x 256
         wide = 1
       end
     else
@@ -4050,6 +4389,12 @@ fn opclass v:i64 -> i64
   end
   if eq v K_ROTR
     r = 65
+  end
+  if eq v K_ROTL32
+    r = 72
+  end
+  if eq v K_ROTR32
+    r = 73
   end
   if eq v K_SHL
     r = 68
@@ -4163,16 +4508,21 @@ fn arith v:i64 -> i64 !os
   end
   w = dr
   if uge cl 64
-    ; shifts: a variable count goes through cl
+    ; shifts: a variable count goes through cl. The 32-bit rotations work on the low half and clear the high one.
+    wide = 8
+    if uge cl 72
+      wide = 0
+    end
     if ne kb 0
       call ldopk kb xb 1
     end
     call ldopk ka xa w
     if eq kb 0
-      call shiftimm ext w xb
+      call shiftimm2 ext w xb wide
     else
       rx = shr w 3
-      rx = add rx 72
+      rx = add rx 64
+      rx = add rx wide
       call e1 rx
       call e1 211
       call rrmod w ext
@@ -4187,8 +4537,11 @@ fn arith v:i64 -> i64 !os
     if eq cl 32
       call mulk w ka xa kb xb
     else
-      call ldopk ka xa w
-      call aluk ext w kb xb
+      x = call lea3 cl w ka xa kb xb
+      if eq x 0
+        call ldopk ka xa w
+        call aluk ext w kb xb
+      end
     end
   end
   if ne w dr
@@ -4197,6 +4550,54 @@ fn arith v:i64 -> i64 !os
   if eq dr 0
     call stslot 0 d
   end
+  ret 1
+endfn
+
+; w = a + b or a - constant in one instruction (lea) when a is a register other than w; 0 when it is not done
+fn lea3 cl:i64 w:i64 ka:i64 xa:i64 kb:i64 xb:i64 -> i64
+  if ne ka 1
+    ret 0
+  end
+  if eq xa w
+    ret 0
+  end
+  if eq kb 2
+    ret 0
+  end
+  ix = -1
+  d = 0
+  if eq kb 1
+    if ne cl 16
+      ret 0
+    end
+    ix = xb
+    ; r13 as the base would need a displacement
+    x = and xa 7
+    if eq x 5
+      ix = xa
+      xa = xb
+    end
+  else
+    d = xb
+    if eq cl 21
+      d = sub 0 xb
+    else
+      if ne cl 16
+        ret 0
+      end
+    end
+    x = call fits32 d
+    if eq x 0
+      ret 0
+    end
+    if eq d 0
+      ret 0
+    end
+  end
+  call vset VBAS xa
+  call vset VIDX ix
+  call vset VDSP d
+  call memop 0 8 0 141 w 0
   ret 1
 endfn
 
@@ -4664,6 +5065,34 @@ fn store v:i64 !os
   k = call wshift v
   kv = call opk 3
   r = call vget VOV
+  imm = 0
+  if eq kv 0
+    ; a constant goes into the instruction (not for 16 bits, where that form is slow to decode)
+    imm = 1
+    if eq k 1
+      imm = 0
+    end
+    if eq k 3
+      imm = call fits32 r
+    end
+  end
+  if ne imm 0
+    sl = call bufslot 1
+    call access sl 2 k
+    if eq k 0
+      call memop 0 0 0 198 0 0
+      call e1 r
+    end
+    if eq k 2
+      call memop 0 0 0 199 0 2
+      call e4 r
+    end
+    if eq k 3
+      call memop 0 8 0 199 0 3
+      call e4 r
+    end
+    ret
+  end
   if ne kv 1
     call ldopk kv r 2
     r = 2
@@ -4728,6 +5157,8 @@ fn blockend !os
       c = 130
       if eq kind 3
         c = call ccode 29
+        x = call bget k 4
+        c = xor c x
       end
       call jccback c top
     end
@@ -4799,11 +5230,45 @@ fn stmt !os
       if ne nt 4
         call die 63
       end
+      b = call innerloop
+      top = 0
+      if ge b 0
+        ; the first thing in a plain `loop`?
+        x = call vget VNBLK
+        x = sub x 1
+        if eq x b
+          kind = call bget b 0
+          if eq kind 3
+            x = call bget b 5
+            if eq x 0
+              x = call bget b 2
+              hh = call here
+              if eq x hh
+                top = 1
+              end
+            end
+          end
+        end
+      end
       call cmpab 2 3
       c = call ccode 1
-      c = xor c 1
       p = call jccnear c
-      x = call bpush 1 p
+      brk = 0
+      if ge b 0
+        brk = call onlybreak
+      end
+      if ne brk 0
+        ; if ... / break / end: one jump out of the loop. At the top of a `loop` this is a `while` the other way round
+        call addbrk b p
+        if ne top 0
+          call backcond2 b
+        end
+      else
+        ; the jump was written for `break`; turn it round
+        c = xor c 1
+        call setcc p c
+        x = call bpush 1 p
+      end
       h = 1
     end
   end

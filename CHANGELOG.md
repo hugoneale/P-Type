@@ -6,6 +6,13 @@
   Viewer, which works a photo out in its own process, needs 80 MiB. One number in `selfhost/pc.p`; the seed is rebuilt and the fixpoint
   holds. A program with more is still refused with error 94 (`tests/test_kernel_smp.py`).
 
+- **`pc` makes faster and smaller code in six places.** A variable whose life holds no call uses the registers a call may change, also in
+  a function that calls elsewhere; `if` / `break` / `end` is one jump; a function that begins with a test of its parameters returns before
+  it makes a frame; sums, 32-bit rotations, the mask `0xffffffff` and stores of constants take one instruction each. Against C over the six
+  programs: 1.50 to 1.40 times (SHA-256 1.81 to 1.31, sorting 1.28 to 1.15, recursion 2.96 to 2.51). `pc` itself is 7 % smaller
+  (97,325 to 90,028 bytes) and the NeOS image 5.6 % smaller. The seed is rebuilt and the fixpoint holds. Change 0002 in the Studio, with its
+  own test, `tests/test_pc_fast.py`.
+
 - **`pc` turns the last self call into a loop** when its result is only added to something (also `mul`, `xor`, `or`, `and`), as the reference
   compiler already did. Recursion is 40 % faster: fib(38) takes 200 ms instead of 331. A recursion of this shape that used to run out of stack
   and trap now runs to its end; one with no other `ret`, which can never end, still traps (the NeOS kernel tests its stack check that way). The seed is rebuilt and the fixpoint holds. The first change made and proved with the Studio

@@ -1,0 +1,26 @@
+{
+ "id": "0002",
+ "title": "Faster code from pc in six places",
+ "kind": "improve",
+ "area": "Self-hosted compiler",
+ "why": "pc builds NeOS and is 1.50 times C. SHA-256 (1.81), sorting (1.28) and recursion (2.96) lose most, to values kept in memory and to extra jumps.",
+ "what": "Values that live between two calls use the registers a call may change. Leaving a loop is one jump, a function that returns at once skips its frame, and sums, 32-bit rotations and stores of constants take one instruction.",
+ "state": "trying",
+ "started": "2026-12-29",
+ "tried": [
+  {
+   "what": "Start every loop on a 16-byte line",
+   "result": "No gain over eight code placements; the spread between runs was larger than any difference"
+  },
+  {
+   "what": "Leave out the stack check in functions that call nothing",
+   "result": "Not done: the bare target leaves only 4 KiB below the limit, and the gain is one compare a call"
+  },
+  {
+   "what": "Compile fib into itself, as gcc does",
+   "result": "Not done: only recursion would gain, and its time is mostly mispredicted jumps"
+  }
+ ],
+ "proof": null,
+ "pr": null
+}

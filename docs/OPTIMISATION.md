@@ -129,15 +129,22 @@ reads the program once and writes machine code as it goes, with a short first lo
   the code that calls them. A variable passed to a parameter that is never assigned is simply that variable, and a constant
   argument is a constant inside.
 - **Registers.** Each name is needed from its first line to its last (or to the end of a loop that uses it), and names that are
-  not needed at the same time share a register. The heaviest get `rbx` and `r12`-`r15`. A function that calls nothing also has `rsi`, `rdi` and `r8`-`r11`,
-  which cost no save and restore. The rest stay in stack slots.
+  not needed at the same time share a register. The heaviest get `rbx` and `r12`-`r15`. A name whose life holds no call also has `rsi`, `rdi` and `r8`-`r11`,
+  which cost no save and restore, wherever else the function calls; a value last used as a call's argument has `r10` and `r11`.
+  The rest stay in stack slots.
 - **A last self call** whose result is only added to something (`x = call f ..`, `r = add y x`, `ret r`; also `mul`, `xor`, `or`, `and`)
   is a jump back to the start, with what was added kept in a running value. fib(38): 331 to 200 ms, and it needs a stack only for the
   other call. A function whose only `ret` is that last one never ends, so it stays a call and still runs into the stack check.
   `tests/test_pc_accum.py` compares 400 random functions of that shape, and near misses of it, with the reference machine.
 - **Constants.** A name that only ever holds one number, or one static buf, is that number: no register, no memory, and
   the bounds check of a static buf compares with a constant. A check with a constant index is decided while compiling.
-- **Loops** test their condition again at the bottom, so a round has one jump.
+- **Loops** test their condition again at the bottom, so a round has one jump. `if` / `break` / `end` is one jump out, and a plain
+  `loop` that begins with it is tested at the bottom like a `while`.
+- **A quick way out.** A function that begins `if CC a b` / `ret v` / `end`, with parameters and constants only, makes that test
+  before anything else and returns without a frame, a stack check or a saved register.
+- **Short forms.** `a + b` and `a - constant` into another register are one instruction, a 32-bit rotation by a constant and the
+  mask `0xffffffff` are one each, and a constant is stored without going through a register.
+  `tests/test_pc_fast.py` compares 400 random programs made to hit these, and the register rules above, with the reference machine.
 - **Checks** jump to a `ud2` after the function's code (one each, so a trap address still names its check); the usual path
   has no taken jump.
 - **Instructions.** `popcnt` is the only one a 2003 processor may lack, and only programs that ask for it get it.

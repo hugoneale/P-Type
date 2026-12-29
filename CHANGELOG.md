@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **P-Type Studio: see P-Type, change it and prove the change.** `p studio` opens five screens in the browser: a map of every part of both
+  compilers, any function from source to machine code, the changes in progress, the speed of every version against C, and everything that was
+  tried before. Agents use the same facts as JSON. `p studio prove` runs every check in one go on a private copy: protected parts, all test
+  suites, the self-hosted compiler rebuilding itself, compiled programs compared byte for byte, broken and random programs, and speed.
+  `p studio change` keeps the record of a change beside its code. The Studio never merges. See `docs/STUDIO.md` and `tests/test_studio.py`.
+  A test file that `tests/run_all.sh` does not name now runs too.
+
 - **Contract types: `time`, `conf`, `src`, `epi`, and `claim` records.** A value of one of the four can only be made by its own form
   (`time(s)`, `conf(n)`, `src(Src.told, ref)`, `epi(Epi.stated)`), is carried by typed parameters, results and struct fields, and is refused
   wherever a plain number is expected, and the other way round. A `claim` is a struct that always starts with a time, a source, a confidence

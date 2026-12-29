@@ -920,7 +920,9 @@ class FnGen:
         cache = {}                                          # staging reg -> spilled slot it currently mirrors
         fast = self.early_exit()
         fused = set()                                       # `if / break|cont / end` emitted as one conditional jump
+        self.marks = []                                     # (offset, instruction): where each one's code starts, for p studio
         for i, ins in enumerate(body):
+            self.marks.append((len(self.c), i))
             if fast and i < 3 or i in fused:
                 continue
             if ins[0] in ('loop', 'else', 'end'):
@@ -1102,6 +1104,7 @@ class FnGen:
             pro = bytearray(fast) + pro
         if (self.opts.get("align", False) and any(b[0] == 'loop' for b in body) or getattr(self, 'b32_used', False)) and not self.opts.get('aligned_stack'):
             pro += nops(-len(pro) % FN_ALIGN)           # keeps body offsets congruent to real addresses
+        self.marks = [(at + len(pro), i) for at, i in self.marks] + [(self.labels[self.EPI] + len(pro), -1), (self.labels[self.TRAP] + len(pro), -2)]
         # prologue length changes absolute call fixup offsets
         self.callfix = [(at + len(pro), t) for at, t in self.callfix]
         self.regfix = [(at + len(pro), t) for at, t in self.regfix]
@@ -1130,6 +1133,7 @@ def compile_module(mod, info, host_addr=None, stack_limit=0, fn_opts=None, align
     """Returns (code, {fn name: offset}). Side outputs on compile_module:
       patches      byte offsets of 8-byte stack limits (absolute mode)
       aligned_stack=True: no patches; every P stack must be a 1 MiB-aligned 1 MiB block (the task runtime, threads)
+      marks        {fn name: [(offset in the function, instruction index; -1 epilogue, -2 trap)]}
       regions      [(byte offset of an 8-byte address, region index)] the loader fills with each region's base"""
     host_addr = host_addr or {}
     gens, code, offs = [], bytearray(), []
@@ -1165,4 +1169,5 @@ def compile_module(mod, info, host_addr=None, stack_limit=0, fn_opts=None, align
             code[base + at:base + at + 4] = struct.pack('<i', rt_base + rt_offs[op] - (base + at + 4))
     compile_module.patches = [base + g.limit_at for g, base in gens if g.limit_at is not None]
     compile_module.regions = [(base + at, ri) for g, base in gens for at, ri in g.regfix]
+    compile_module.marks = {g.f.name: g.marks for g, _ in gens}
     return bytes(code), {f.name: o for f, o in zip(mod.funcs, offs)}

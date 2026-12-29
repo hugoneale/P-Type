@@ -16,3 +16,5 @@
 {"what": "Shared dictionary of common instruction pairs", "area": "Binary format", "kept": false, "result": "Function bodies shrink to 57%, but only in storage, and the loader would need a decoder.", "source": "docs/GENOME.md"}
 {"what": "Error-correcting footer on binaries", "area": "Binary format", "kept": false, "result": "Corrected all 4,184 single-bit flips for 2 bytes. Recommended for transfers, not built yet.", "source": "docs/GENOME.md"}
 {"what": "Fewer bits per instruction", "area": "Binary format", "kept": false, "result": "Already about 4.2 bytes per instruction. The rest needs a complex decoder.", "source": "docs/GENOME.md"}
+{"what": "Turn the last self call into a loop in pc", "area": "Self-hosted compiler", "kept": true, "result": "Faster: Recursion (pc) 39%", "source": "change 0001"}
+{"what": "Remove instructions that are never reached", "area": "Self-hosted compiler", "kept": false, "result": "Only 23 of 49,880 bytes in pc itself, and no benchmark would run faster.", "source": "change 0001"}

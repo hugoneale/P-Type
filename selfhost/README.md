@@ -12,7 +12,7 @@ selfhost/bootstrap.sh      # rebuild the compiler from its own source and check 
 
 ## Trust chain
 
-1. `bootstrap/pc-x86_64` (41 KB) is the seed. It is `pc.p` compiled by itself.
+1. `bootstrap/pc-x86_64` (94 KB) is the seed. It is `pc.p` compiled by itself.
 2. `pc-x86_64 < pc.p` gives back the same bytes, so the seed and the source agree
    (stage1 == stage2 == stage3).
 3. The seed is not an unexplained blob: the Python reference toolchain can run `pc.p` itself
@@ -89,6 +89,19 @@ These are what the NeOS kernel is written with (all need `!hw`; see `examples/ba
 
 Still to come: an AArch64 bare-metal target and a fast `syscall`/`sysret` entry form. A ring-3 return needs no form:
 the kernel rewrites the saved interrupt frame (`iframe`, words 17 and 20) and `iretq` does the rest.
+
+## A map of the functions (`map N`)
+
+A line `map N` at the top level (N from 3 to 9) makes `pc` write, after the program, one line for each function to file
+descriptor N: its address as 16 hex digits, a space, its name. The build opens the descriptor:
+
+```sh
+bootstrap/pc-x86_64 < kernel.p > kernel.bin 3> kernel.map
+```
+
+The program is the same bytes with and without the line, and when nothing is open at N the map is simply not written. NeOS
+uses it to turn the addresses of a crash into function names. A function that was compiled in place in every caller still has
+its own copy and its own line. Anything but a single number from 3 to 9 after `map` is error 87.
 
 ## What it does not do yet (honest list)
 

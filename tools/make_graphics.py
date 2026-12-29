@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Builds graphics/*.svg and .png from the measured data in this repository (nothing is hand-typed except layout).
-python3 tools/make_graphics.py"""
+python3 tools/make_graphics.py
+The charts and headers on GitHub are drawn by brand/src/look/charts.mjs and headers.mjs."""
 import os, sys, json, html, re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); G = os.path.join(ROOT, 'graphics')
 sys.path.insert(0, os.path.join(ROOT, 'compiler'))
@@ -38,101 +39,8 @@ def save(name, w, h, body, title):
         PENDING.append(name)
 PENDING = []
 
-B = json.load(open(os.path.join(ROOT, 'bench/shootout3_results.json')))
-ERR = json.load(open(os.path.join(ROOT, 'tools/errors/results.json')))
 PROF = json.load(open(os.path.join(ROOT, 'compiler/profiles.json')))
 ST = json.load(open(os.path.join(ROOT, 'tests/stress_results.json')))
-
-# ---------------------------------------------------------------- 1 benchmarks
-def benchmark():
-    W, H = 1200, 1010; body = head('P-Type vs the field: speed', 'Time per kernel relative to C -O2 (1.0 = same as C, lower is better). Same algorithm, identical checksums.')
-    names = [('hash', 'FNV-1a hash, 32 MiB'), ('fib', 'recursive fib(38)'), ('sieve', 'prime sieve, 3M'), ('sha', 'SHA-256, 32 MiB'), ('qsort', 'quicksort, 2M u64'), ('matmul', 'matrix multiply 384^3')]
-    langs = ['C', 'C++', 'Rust', 'Java', 'C#', 'Assembly', 'P']
-    y = 140; bar_h = 17
-    for key, label in names:
-        body += T(48, y + 14, label, 19, TEXT, 600)
-        base = B['C'][key]['ms']; y += 26
-        for l in langs:
-            if key not in B[l]: continue
-            ms = B[l][key]['ms']; rel = ms / base; w = min(rel, 3.6) / 3.6 * 640
-            col = MINT if l == 'P' else (CORAL if l == 'C' else GRAY)
-            body += T(48, y + 13, l, 14, MINT if l == 'P' else TEXT, 700 if l == 'P' else 400)
-            body += R(120, y, w, bar_h, col, 4) + T(120 + w + 10, y + 13, f'{rel:.2f}x  ({ms:.0f} ms)', 13, TEXT, 500)
-            y += bar_h + 5
-        y += 20
-    body += T(48, y + 4, 'Honest reading: P-Type ties C on memory-bound work (hash, sieve) and is 1.2x to 3.2x slower on calls and arithmetic-heavy kernels.', 16, CORAL, 600)
-    body += T(48, y + 28, 'It is competitive with Java and C#, and it is the only entry that traps every out-of-bounds access. Beating C is not claimed.', 16, TEXT, 400, op=0.8)
-    save('benchmark', W, y + 56, body, 'Benchmark chart')
-
-
-def vs_c():
-    """P-Type 1.0 against C, from bench/c_gap.json (tools/bench_c.py: one interleaved session, identical checksums)"""
-    G_ = json.load(open(os.path.join(ROOT, 'bench/c_gap.json')))['ms']
-    W = 1200; body = head('P-Type 1.0 against C', 'Time relative to gcc -O2 (1.0 = as fast as C, lower is better). Every P-Type access is bounds-checked; C checks none.')
-    names = [('hash', 'FNV-1a hash'), ('qsort', 'quicksort, 2M u64'), ('sieve', 'prime sieve'), ('matmul', 'matrix multiply'), ('sha', 'SHA-256'), ('fib', 'recursive fib(38)')]
-    rows = [('C', 'C  gcc -O2', CORAL), ('before', 'P-Type 0.9', '#3d6f86'), ('P-Type', 'P-Type 1.0', MINT)]
-    y = 150
-    for key, label in names:
-        body += T(48, y + 14, label, 18, TEXT, 600); y += 24
-        base = G_[key]['C']
-        for k, lab, col in rows:
-            if k not in G_[key]: continue
-            rel = G_[key][k] / base; w = min(rel, 3.0) / 3.0 * 700
-            body += T(48, y + 13, lab, 13, MINT if k == 'P-Type' else TEXT, 700 if k == 'P-Type' else 400)
-            body += R(170, y, w, 16, col, 4) + T(170 + w + 10, y + 13, f'{rel:.2f}x  ({G_[key][k]:.0f} ms)', 13, TEXT, 500)
-            y += 21
-        y += 16
-    import math
-    gm = lambda k: math.exp(sum(math.log(G_[q][k] / G_[q]['C']) for q in G_) / len(G_))
-    body += T(48, y + 6, f"Geometric mean: P-Type 1.0 is {gm('P-Type'):.2f}x the time of C (0.9 was {gm('before'):.2f}x). Ties C on hash; fib is the weak spot.", 16, TEXT, 600)
-    save('vs-c', W, y + 40, body, 'P-Type against C')
-
-# ---------------------------------------------------------------- 2 safety matrix
-def classify(s):
-    if s is None: return ('n/a', GRAY)
-    if 'printed READ' in s: return ('silent garbage', CORAL)
-    if 'SIGSEGV' in s: return ('crash (SIGSEGV)', CORAL)
-    if 'SIGILL' in s: return ('clean trap', TEXT)
-    if 'panick' in s or 'Exception' in s or 'Unhandled' in s or 'StackOverflow' in s or 'overflowed' in s or 'Stack overflow' in s or 'exit 101' in s or 'exit 1' in s: return ('exception / panic', MINT)
-    return (s[:18], GRAY)
-def safety():
-    W, H = 1200, 560; body = head('Safety under the same bug', 'Same program, same mistake: read 40 B and 300 MB past a 16-byte buffer, recurse forever.')
-    langs = ['C', 'C++', 'Assembly', 'Rust', 'Java', 'C#', 'P']; cols = [('oob40', 'Read just past the end'), ('oobHuge', 'Read far past the end'), ('rec', 'Runaway recursion')]
-    x0, y0 = 240, 150
-    for j, (k, lab) in enumerate(cols): body += T(x0 + j * 300 + 130, y0, lab, 16, TEXT, 600, 'middle')
-    for i, l in enumerate(langs):
-        y = y0 + 22 + i * 46
-        body += T(48, y + 27, l, 19, MINT if l == 'P' else TEXT, 700 if l == 'P' else 500)
-        for j, (k, lab) in enumerate(cols):
-            txt, col = classify(B[l].get(k)); x = x0 + j * 300
-            body += R(x, y, 260, 36, col if col != GRAY else GRID, 10) + T(x + 130, y + 24, txt, 15, INK if col != GRAY else TEXT, 700, 'middle')
-    body += T(48, 530, 'Red = undefined behaviour (data leaks, or the process dies uncontrolled). Cyan = defined, catchable outcome; white = the checked trap P-Type gives.', 15, TEXT, 400, op=0.8)
-    save('safety', W, H, body, 'Safety matrix')
-
-# ---------------------------------------------------------------- 3 tokens
-def tokens():
-    W, H = 1200, 700; body = head('Fewer tokens in, fewer tokens wasted', 'What an AI reads and writes: kernel source size, and the error after one typical mistake.')
-    import subprocess
-    tc = json.loads(subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'token_count.py'), '--json'], capture_output=True, text=True, check=True).stdout)
-    order = ['C', 'C++', 'Rust', 'Java', 'C#', 'P-Type (core form)', 'P-Type (compact)']
-    ks = [(l, tc[l]['tokens']) for l in order]
-    body += T(48, 150, 'Same six kernels, source tokens', 20, TEXT, 600); mx = max(v for _, v in ks)
-    for i, (l, v) in enumerate(ks):
-        y = 172 + i * 32; w = v / mx * 330; me = l.startswith('P-Type')
-        lab = {'P-Type (core form)': 'P-Type core', 'P-Type (compact)': 'P-Type'}.get(l, l)
-        body += T(48, y + 18, lab, 14, MINT if me else TEXT, 700 if me else 400) + R(160, y, w, 22, MINT if l == 'P-Type (compact)' else ('#3d6f86' if me else GRAY), 5) + T(160 + w + 10, y + 17, f'{v}', 14, TEXT, 500)
-    body += T(48, 412, f"Compact P-Type: {100 - 100 * tc['P-Type (compact)']['tokens'] / tc['C']['tokens']:.0f}% fewer tokens than C, {100 - 100 * tc['P-Type (compact)']['chars'] / tc['C']['chars']:.0f}% fewer characters.", 14, TEXT, 400, op=0.8)
-    body += T(640, 150, 'Compiler output after one mistake, tokens', 20, TEXT, 600)
-    ys = 176
-    for r in ERR:
-        body += T(640, ys + 12, r['case'], 14, TEXT, 600); ys += 22
-        for l in ['C (gcc)', 'Rust', 'Java', 'P']:
-            v = r[l]['tokens']; w = v / 200 * 380; lab = 'accepted silently' if (l == 'C (gcc)' and v == 0) else str(v)
-            body += T(640, ys + 12, l, 12, MINT if l == 'P' else TEXT, 700 if l == 'P' else 400) + R(710, ys, max(w, 3), 14, MINT if l == 'P' else (CORAL if v == 0 else GRAY), 3) + T(710 + max(w, 3) + 8, ys + 12, lab, 12, TEXT, 500)
-            ys += 18
-        ys += 14
-    body += T(48, 660, 'Not measured: how often a given LLM gets a program right first time. That needs a model-in-the-loop study; the numbers above are the part that can be measured offline.', 14, CORAL, 500)
-    save('tokens', W, H, body, 'Token efficiency')
 
 # ---------------------------------------------------------------- 4 pipeline
 def box(x, y, w, h, title, sub, col=CARD, tc=TEXT, stroke=None):
@@ -251,7 +159,7 @@ def stress():
     save('stress', W, H, body, 'Stress test')
 
 ONLY = sys.argv[1:]
-for f in (benchmark, vs_c, safety, tokens, pipeline, genome, dpshow, ppm, features, stress):
+for f in (pipeline, genome, dpshow, ppm, features, stress):
     if not ONLY or f.__name__ in ONLY: f()
 print('graphics written to', G)
 if PENDING:

@@ -38,5 +38,6 @@ int main(int argc,char**argv){
   else if(w=="qsort"){size_t n=2000000;vector<uint64_t> a(n);fill64(a);double t=now();qs(a,0,n-1);double ms=now()-t;uint64_t r=a[0]+a[n/4]*3+a[n/2]*5+a[n-1]*7;for(size_t i=1;i<n;i++)if(a[i-1]>a[i])r^=1;printf("RESULT %llu %.1f\n",(unsigned long long)r,ms);}
   else if(w=="matmul"){int64_t n=384;vector<uint64_t> m(3*n*n);vector<uint64_t> ab(2*n*n);fill64(ab);copy(ab.begin(),ab.end(),m.begin());double t=now();matmul(m,n);double ms=now()-t;uint64_t s=0;for(int64_t i=0;i<n*n;i++)s+=m[2*n*n+i];printf("RESULT %llu %.1f\n",(unsigned long long)s,ms);}
   else if(w=="oob"){vector<uint8_t> b(16);fill(b);size_t i=strtoul(argv[2],0,10);printf("READ %u\n",b[i]);}
+  else if(w=="div"){int z=atoi(argv[2]);printf("DIV %d\n",7/z);}
   else if(w=="rec"){printf("REC %lld\n",(long long)rec(0));}
 }

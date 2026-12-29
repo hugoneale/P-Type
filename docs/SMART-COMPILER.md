@@ -24,14 +24,14 @@ Measured: `for`/`while` alone cut source tokens by 26% on the benchmark kernels 
 ## 2. Diagnostics designed for machines
 `p check FILE --json` prints one JSON object: `ok`, `error`, `line`, `source` (the offending line), `hint` (for a typo, the closest known name). A rejected program costs the AI tens of tokens, not hundreds:
 
-| mistake | gcc | rustc | javac | P-Type | P-Type `--json` |
-|---|---|---|---|---|---|
-| undeclared name | 98 | 102 | 56 | **19** | 63 |
-| wrong argument count | 111 | 193 | 88 | **14** | 44 |
-| buffer used as a number | 127 | 120 | 89 | **17** | 47 |
-| missing return on a path | accepted silently | 167 | 49 | **11** | 23 |
+| mistake | gcc | rustc | go | javac | P-Type | P-Type `--report min` |
+|---|--:|--:|--:|--:|--:|--:|
+| undeclared name | 74 | 112 | 11 | 53 | 125 | **25** |
+| wrong argument count | 93 | 176 | 30 | 83 | 88 | **21** |
+| buffer used as a number | 120 | 343 | 25 | 77 | 113 | **23** |
+| missing return on a path | accepted silently | 156 | 10 | 42 | 87 | **20** |
 
-(Tokens by the benchmark tokenizer, `tools/errors/run.py`; reproducible.) `p fmt` gives one canonical layout so diffs and retries stay small.
+(Model tokens, o200k_base, measured by `tools/errors/run.py`. The other compilers have short settings too: see [BENCHMARKS.md](BENCHMARKS.md).) `p fmt` gives one canonical layout so diffs and retries stay small.
 
 ## 3. Verify, then trust nothing else
 Parser, optimiser and every backend are *outside* the trust boundary. The only thing a machine has to trust is the verifier (about 250 lines): after decode it re-checks types, buffer placement, call arity, capability subsets and structured control flow. That is why a portable PTH1 binary can come from anywhere.
@@ -72,4 +72,4 @@ One kernel in six benefits; the rest are within noise. The search is cheap, safe
 See `GENOME.md`. Tested and kept: a shared codon dictionary (bodies shrink to 57% of raw; storage only), CRC16 error correction (corrects all single-bit flips; not a security feature), unfolding compact source into core IR (the `for`/`while` result above). The genetic search is the one mechanism that changes machine code quality. **"Info blocks from string theory": no testable mapping to code generation was found, so nothing was built under that name** and no claim is made.
 
 ## 7. Honest limits of the compiler
-It does not beat C. Across the six kernels P-Type is level on memory-bound loops (hash, sieve) and 1.2x to 3.2x slower on recursion (fib), SHA-256 and matrix multiply. The causes are known (see `BENCHMARKS.md`): every call has a stack-limit prologue, bounds checks inside inner loops are only removed for the simplest loop shapes, no vectorisation, no instruction scheduling, no rematerialisation. Each is a back-end project; none needs a language change.
+It does not beat C. Across the six kernels P-Type is level on memory-bound loops (hash, sieve) and up to 3.2x slower on recursion (fib), SHA-256 and matrix multiply. The causes are known (see `BENCHMARKS.md`): every call has a stack-limit prologue, bounds checks inside inner loops are only removed for the simplest loop shapes, no vectorisation, no instruction scheduling, no rematerialisation. Each is a back-end project; none needs a language change.

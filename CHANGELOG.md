@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **A new look on GitHub.** A flat mark whose bowl holds the thirteen family colours, a header and a page for each sister language
+  (`docs/family/`), and nine charts, all in light and dark. `brand/src/look/` draws every picture from `brand/family.json` and the
+  measured files, so no number in a chart is typed by hand. See `brand/BRAND.md`.
+
+- **Benchmarks against eight languages.** Go, JavaScript and Python join C, C++, Rust, Java and C#. Both compilers are measured and
+  labelled: `pc` (self-hosted) and `p build` (reference). New measures: memory without the harness's own share, start-up, program size
+  and a division by zero. Results in `bench/results.json`, `bench/tokens.json`, `bench/pc_history.json`.
+
+- **Correction: tokens.** This file and the README said the compact form is a third fewer tokens than C. That counted every name, number
+  and symbol as one token. With a model tokenizer (o200k_base) and each language's usual formatter it is 16 % fewer than C; Python and Go
+  are shorter still. The compiler's default error messages have also grown since they were last measured: `--report min` is the short form.
+
 - **A `target user` program may have 128 MiB of statics** (was 16). NeOS moves its apps out of the kernel (roadmap 3.3), and the Image
   Viewer, which works a photo out in its own process, needs 80 MiB. One number in `selfhost/pc.p`; the seed is rebuilt and the fixpoint
   holds. A program with more is still refused with error 94 (`tests/test_kernel_smp.py`).

@@ -28,6 +28,7 @@ public class Bench {
     else if(w.equals("qsort")){int n=2000000;long[] arr=new long[n];fill64(arr,n);long t=System.nanoTime();qs(arr,0,n-1);double ms=(System.nanoTime()-t)/1e6;long r=arr[0]+arr[n/4]*3+arr[n/2]*5+arr[n-1]*7;for(int i=1;i<n;i++)if(arr[i-1]>arr[i])r^=1;System.out.println("RESULT "+Long.toUnsignedString(r)+" "+String.format("%.1f",ms));}
     else if(w.equals("matmul")){int n=384;long[] m=new long[3*n*n];fill64(m,2*n*n);long t=System.nanoTime();matmul(m,n);double ms=(System.nanoTime()-t)/1e6;long s=0;for(int i=0;i<n*n;i++)s+=m[2*n*n+i];System.out.println("RESULT "+Long.toUnsignedString(s)+" "+String.format("%.1f",ms));}
     else if(w.equals("oob")){byte[] b=new byte[16];fill(b);int i=Integer.parseInt(a[1]);System.out.println("READ "+(b[i]&0xff));}
+    else if(w.equals("div")){System.out.println("DIV "+7/Integer.parseInt(a[1]));}
     else if(w.equals("rec")){System.out.println("REC "+rec(0));}
   }
 }

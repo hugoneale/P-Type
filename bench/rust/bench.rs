@@ -61,6 +61,7 @@ fn main() {
         "qsort" => { let n = 2_000_000usize; let mut a = vec![0u64; n]; fill64(&mut a); let t = Instant::now(); qs(&mut a, 0, n as i64 - 1); let ms = t.elapsed().as_secs_f64() * 1e3; let mut r = a[0].wrapping_add(a[n / 4].wrapping_mul(3)).wrapping_add(a[n / 2].wrapping_mul(5)).wrapping_add(a[n - 1].wrapping_mul(7)); for i in 1..n { if a[i - 1] > a[i] { r ^= 1; } } println!("RESULT {} {:.1}", r, ms); }
         "matmul" => { let n = 384usize; let mut m = vec![0u64; 3 * n * n]; fill64(&mut m[..2 * n * n]); let t = Instant::now(); matmul(&mut m, n); let ms = t.elapsed().as_secs_f64() * 1e3; let s = m[2 * n * n..].iter().fold(0u64, |a, &b| a.wrapping_add(b)); println!("RESULT {} {:.1}", s, ms); }
         "oob" => { let mut b = vec![0u8; 16]; fill(&mut b); let i: usize = a[2].parse().unwrap(); println!("READ {}", b[i]); }
+        "div" => { let z: i64 = a[2].parse().unwrap(); println!("DIV {}", 7 / z); }
         "rec" => { println!("REC {}", rec(0)); }
         _ => {}
     }

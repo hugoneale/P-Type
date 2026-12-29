@@ -5423,7 +5423,7 @@ fn userhdr !os
   end
   data = call vget VDATA
   dsz = sub data UDATA
-  if ugt dsz 0x1000000
+  if ugt dsz 0x8000000
     call die 94
   end
   call put32 0 0x5253554e

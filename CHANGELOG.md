@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A `target user` program may have 128 MiB of statics** (was 16). NeOS moves its apps out of the kernel (roadmap 3.3), and the Image
+  Viewer, which works a photo out in its own process, needs 80 MiB. One number in `selfhost/pc.p`; the seed is rebuilt and the fixpoint
+  holds. A program with more is still refused with error 94 (`tests/test_kernel_smp.py`).
+
 - **`pc` turns the last self call into a loop** when its result is only added to something (also `mul`, `xor`, `or`, `and`), as the reference
   compiler already did. Recursion is 40 % faster: fib(38) takes 200 ms instead of 331. A recursion of this shape that used to run out of stack
   and trap now runs to its end; one with no other `ret`, which can never end, still traps (the NeOS kernel tests its stack check that way). The seed is rebuilt and the fixpoint holds. The first change made and proved with the Studio

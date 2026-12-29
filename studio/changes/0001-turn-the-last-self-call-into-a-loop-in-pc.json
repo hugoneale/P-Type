@@ -1,0 +1,349 @@
+{
+ "id": "0001",
+ "title": "Turn the last self call into a loop in pc",
+ "kind": "improve",
+ "area": "Self-hosted compiler",
+ "why": "Recursion is where pc is furthest behind: 4.8 times as long as C, when the reference compiler needs 2.7. NeOS is built with pc.",
+ "what": "When a function ends by calling itself and adding the result to something, pc now jumps back to the start and keeps a running value. The reference compiler already does this. Every other return adds the running value to its own result.",
+ "state": "trying",
+ "started": "2026-12-29",
+ "tried": [
+  {
+   "what": "Remove instructions that are never reached",
+   "result": "Only 23 of 49,880 bytes in pc itself, and no benchmark would run faster."
+  }
+ ],
+ "proof": {
+  "kind": "improve",
+  "base": "2f92fec",
+  "commit": "2f92fec",
+  "content": "d51fd4115caae709",
+  "files": 7,
+  "when": "2026-12-29T14:48Z",
+  "seconds": 217,
+  "ok": true,
+  "checks": [
+   {
+    "id": "guard",
+    "title": "Protected parts",
+    "state": "pass",
+    "line": "Verifier, tests and benchmarks untouched",
+    "seconds": 0.1,
+    "details": {
+     "files": [
+      "CHANGELOG.md",
+      "bootstrap/pc-x86_64",
+      "docs/OPTIMISATION.md",
+      "selfhost/README.md",
+      "selfhost/pc.p",
+      "studio/changes/0001-turn-the-last-self-call-into-a-loop-in-pc.json",
+      "tests/test_pc_accum.py"
+     ],
+     "verifier_changed": false,
+     "tests_changed": []
+    }
+   },
+   {
+    "id": "rebuild",
+    "title": "Rebuilds itself",
+    "state": "pass",
+    "line": "pc compiles its own source to the same 97,249 bytes",
+    "seconds": 0.0,
+    "details": {}
+   },
+   {
+    "id": "output",
+    "title": "Compiled programs",
+    "state": "pass",
+    "line": "None of 91 compiled programs changed",
+    "seconds": 1.0,
+    "details": {
+     "compared": 91,
+     "different": []
+    }
+   },
+   {
+    "id": "tests",
+    "title": "Tests",
+    "state": "pass",
+    "line": "21 suites pass; not run here: test_a64, test_a64_bare; 3 skipped their boot part",
+    "seconds": 47.0,
+    "details": {
+     "suites": [
+      {
+       "name": "test_core",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_float",
+       "state": "pass",
+       "last": "3000 comparisons, mismatches: 0"
+      },
+      {
+       "name": "test_std",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_docs",
+       "state": "pass",
+       "last": "28 code blocks verified, 25 expectations run (VM, optimised VM, native); failures: 0"
+      },
+      {
+       "name": "test_dp",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_ppm",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_report",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_std2",
+       "state": "pass",
+       "last": "51 checks, failures: 0"
+      },
+      {
+       "name": "test_p7",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_selfhost",
+       "state": "pass",
+       "last": "selfhost: 345 checks ok (fixpoint, 5 programs, 150 fuzz cases of which 52 trap, 150 with registers of which 30 trap, 24 rejections, 6 traps, kernel skipped (no qemu-system-x86_64))"
+      },
+      {
+       "name": "test_fx",
+       "state": "pass",
+       "last": "fx: 11 checks ok (golden frame, two compilers agree, kernel skipped (no qemu-system-x86_64))"
+      },
+      {
+       "name": "test_family",
+       "state": "pass",
+       "last": "family: 47 checks passed"
+      },
+      {
+       "name": "test_motion",
+       "state": "pass",
+       "last": "oP: 54 checks"
+      },
+      {
+       "name": "test_opt",
+       "state": "pass",
+       "last": "opt: 1801 checks ok (300 accumulator rewrites, 300 loop nests)"
+      },
+      {
+       "name": "test_compact",
+       "state": "pass",
+       "last": "compact: 860 checks ok"
+      },
+      {
+       "name": "test_kernel_hw",
+       "state": "pass",
+       "last": "kernel_hw: 18 checks ok (10 rejections, skipped (no qemu-system-x86_64))"
+      },
+      {
+       "name": "test_kernel_smp",
+       "state": "pass",
+       "last": "kernel_smp: 22 checks ok (atomics, user target header and entry, rejections)"
+      },
+      {
+       "name": "test_aplm",
+       "state": "pass",
+       "last": "PASS aP-LM / aP-RX"
+      },
+      {
+       "name": "test_contracts",
+       "state": "pass",
+       "last": "contracts: 88 checks passed"
+      },
+      {
+       "name": "test_studio",
+       "state": "pass",
+       "last": "studio: 45 checks ok"
+      },
+      {
+       "name": "test_a64",
+       "state": "skip",
+       "last": "needs qemu-aarch64"
+      },
+      {
+       "name": "test_a64_bare",
+       "state": "skip",
+       "last": "needs qemu-system-aarch64"
+      },
+      {
+       "name": "test_pc_accum",
+       "state": "pass",
+       "last": "pc_accum: 414 checks ok (400 random functions)"
+      }
+     ],
+     "removed": []
+    }
+   },
+   {
+    "id": "stress",
+    "title": "Hostile input",
+    "state": "pass",
+    "line": "354,820 broken programs and 4,065 random ones, no failures",
+    "seconds": 41.3,
+    "details": {
+     "A parser soup inputs": 346099,
+     "B mutants": 8721,
+     "B rejected cleanly": 7852,
+     "B valid mutants": 869,
+     "B VM runs": 10805,
+     "B VM-vs-native comparisons": 348,
+     "C optimiser VM comparisons": 4065,
+     "C optimised-native comparisons": 852,
+     "C instructions removed by the optimiser": "0.1%",
+     "D verified mutants": 167,
+     "D native runs": 167,
+     "D unclean crashes": 0,
+     "failures": 0,
+     "seconds_per_section": 10.0
+    }
+   },
+   {
+    "id": "speed",
+    "title": "Speed",
+    "state": "pass",
+    "line": "Faster: Recursion (pc) 39%",
+    "seconds": 127.2,
+    "details": {
+     "runs": 9,
+     "noise": 0.03,
+     "rows": [
+      {
+       "kernel": "hash",
+       "compiler": "ref",
+       "C": 361.2,
+       "before": 360.9,
+       "after": 357.2,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "hash",
+       "compiler": "pc",
+       "C": 361.2,
+       "before": 361.5,
+       "after": 362.3,
+       "same_code": false,
+       "change": 0.0022
+      },
+      {
+       "kernel": "fib",
+       "compiler": "ref",
+       "C": 67.5,
+       "before": 182.4,
+       "after": 184.1,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "fib",
+       "compiler": "pc",
+       "C": 67.5,
+       "before": 331.9,
+       "after": 202.1,
+       "same_code": false,
+       "change": -0.3874
+      },
+      {
+       "kernel": "sieve",
+       "compiler": "ref",
+       "C": 215.8,
+       "before": 291.5,
+       "after": 292.6,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "sieve",
+       "compiler": "pc",
+       "C": 215.8,
+       "before": 284.3,
+       "after": 280.1,
+       "same_code": false,
+       "change": -0.0148
+      },
+      {
+       "kernel": "sha",
+       "compiler": "ref",
+       "C": 138.4,
+       "before": 286.2,
+       "after": 285.5,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "sha",
+       "compiler": "pc",
+       "C": 138.4,
+       "before": 256.7,
+       "after": 245.6,
+       "same_code": false,
+       "change": -0.0235
+      },
+      {
+       "kernel": "qsort",
+       "compiler": "ref",
+       "C": 193.0,
+       "before": 212.6,
+       "after": 209.2,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "qsort",
+       "compiler": "pc",
+       "C": 193.0,
+       "before": 245.5,
+       "after": 247.4,
+       "same_code": false,
+       "change": 0.0077
+      },
+      {
+       "kernel": "matmul",
+       "compiler": "ref",
+       "C": 58.8,
+       "before": 86.1,
+       "after": 85.5,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "matmul",
+       "compiler": "pc",
+       "C": 58.8,
+       "before": 86.6,
+       "after": 83.0,
+       "same_code": false,
+       "change": -0.0197
+      }
+     ],
+     "gap": {
+      "base": {
+       "ref": 1.517,
+       "pc": 1.681
+      },
+      "candidate": {
+       "ref": 1.511,
+       "pc": 1.524
+      }
+     }
+    }
+   }
+  ]
+ },
+ "pr": null
+}

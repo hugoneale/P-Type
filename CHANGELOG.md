@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`pc` turns the last self call into a loop** when its result is only added to something (also `mul`, `xor`, `or`, `and`), as the reference
+  compiler already did. Recursion is 40 % faster: fib(38) takes 200 ms instead of 331. A recursion of this shape that used to run out of stack
+  and trap now runs to its end. The seed is rebuilt and the fixpoint holds. The first change made and proved with the Studio
+  (`studio/changes/0001-*.json`), with its own test, `tests/test_pc_accum.py`.
+
 - **P-Type Studio: see P-Type, change it and prove the change.** `p studio` opens five screens in the browser: a map of every part of both
   compilers, any function from source to machine code, the changes in progress, the speed of every version against C, and everything that was
   tried before. Agents use the same facts as JSON. `p studio prove` runs every check in one go on a private copy: protected parts, all test

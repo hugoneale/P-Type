@@ -3,7 +3,7 @@
 <p align="center">
 <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-1.1.0-0B84AE?style=flat-square&labelColor=30363D" alt="release 1.1.0"></a>
 <a href="tests/run_all.sh"><img src="https://img.shields.io/badge/test_suites-23-147A4B?style=flat-square&labelColor=30363D" alt="23 test suites"></a>
-<img src="https://img.shields.io/badge/targets-x86--64_·_AArch64_·_RISC--V_·_bare_metal-4A5568?style=flat-square&labelColor=30363D" alt="targets: x86-64, AArch64, RISC-V and bare metal">
+<img src="https://img.shields.io/badge/targets-x86--64_%C2%B7_AArch64_%C2%B7_RISC--V_%C2%B7_bare_metal-4A5568?style=flat-square&labelColor=30363D" alt="targets: x86-64, AArch64, RISC-V and bare metal">
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-4A5568?style=flat-square&labelColor=30363D" alt="MIT licence"></a>
 </p>
 

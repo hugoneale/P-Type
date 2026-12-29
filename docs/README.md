@@ -7,6 +7,7 @@
 | building a UI | `dP.md` |
 | using or publishing packages | `PPM.md`, `STDLIB.md` |
 | curious why it is fast, safe, AI-friendly | `SMART-COMPILER.md`, `SECURITY.md`, `BENCHMARKS.md`, `GENOME.md` |
+| changing P-Type and proving the change | `STUDIO.md` |
 | changing the language or compiler | `EVOLVING.md`, `COMPILER-INTERNALS.md` |
 | planning NeOS | `NEOS.md` |
 

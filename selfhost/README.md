@@ -97,7 +97,7 @@ the kernel rewrites the saved interrupt frame (`iframe`, words 17 and 20) and `i
 - No floats, narrow types, threads, function pointers, vectors, regions or dP.
 - x86-64 only (Linux programs or bare kernels). The AArch64 and RISC-V backends are still Python.
 - Variables live in registers and loops are tight (see `docs/OPTIMISATION.md`), short functions are
-  compiled in place, but nothing is vectorised (fib(35): 0.09 s, 0.19 s before the register allocator).
+  compiled in place, but nothing is vectorised (fib(38): 0.20 s, C 0.07 s).
 - Error messages are numbers plus a line, to keep the compiler small.
 
 The plan to close these gaps is to port `ppre`, `popt` and the backends to P-Type one at a

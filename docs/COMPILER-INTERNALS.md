@@ -64,3 +64,40 @@ Exceptions: define `fn exc_handler frame:i64 kind:i64 -> i64 !hw`. `frame` point
 ESR, FAR, SP_EL0) on the current stack, `kind` is the vector (4 sync, 5 IRQ at the current EL); the returned frame
 address is the one restored before `eret`, so returning another thread's frame is a context switch. Atomics use LSE
 (ARMv8.1), so run QEMU with `-cpu max`. See `examples/bare/hello_a64.p` and `tests/test_a64_bare.py`.
+
+## `pca64`: the dialect of `pc`, compiled for AArch64
+
+`compiler/pca64.py` is a second AArch64 compiler, apart from `pa64.py`. The reason is the input: NeOS is 220,000 lines
+in the dialect the self-hosted `pc` reads, and the reference front end (`pcore.py`) reads a different one (24 live
+values a function, reserved words such as `slot`, bufs among the first ten values). `pca64` reads exactly what `pc`
+reads, so one source builds the same system for x86-64 (with `pc`) and for AArch64. All of NeOS is built with it
+(NeOS `docs/ARM64.md`).
+
+```sh
+python3 compiler/pca64.py program.p -o image [--map image.map] [--base 0x40080000] [--stack 0x40000] [--all-errors]
+python3 compiler/pca64.py < program.p > image        # called the way bootstrap/pc-x86_64 is
+```
+
+- `target bare`: an image for the Linux arm64 boot protocol. The entry code drops from EL2 to EL1 when started there,
+  zeroes the statics from the address in the header's word at 0x20 (a packer that appends data for the first static
+  moves it up), keeps the device tree's address, and calls `main`. The program runs on SP_EL0; every exception arrives
+  on a stack of its own, so a fault caused by a bad stack is still handled.
+- `target user`: a NeOS program, the header `pc` writes with the machine marked in the version word (`1 | 0xA64 << 16`).
+- Exceptions call `fn exc_handler frame:i64 kind:i64 -> i64 !hw` with 38 saved words. The layout puts what the NeOS
+  kernel reads at the numbers the x86 frame has: 14 a system call's number and result, 8 9 12 5 7 6 its arguments,
+  15 ESR, 16 ELR, 17 where it came from (3: a program), 18 SPSR, 19 the stack pointer, 20 FAR.
+  `syscall n a..` is `svc #0x80` with those registers; `int N` is `svc #N`.
+- Forms that name a PC's hardware are lowered, not refused: `inb outb inw outw inl outl` become calls to the program's
+  `port_in port size` and `port_out port v size`; `rdtsc` becomes a call to `tsc_now` when the program has one.
+  Forms that only an x86 processor has (`cpuid`, `rdmsr`, `cr3`, `lgdt`, `isr` functions and so on) are errors that
+  name the form; `--all-errors` lists every function that uses one instead of stopping at the first.
+- Code generation is one pass a function: values that live across calls get x19 to x28 by use count, leaf functions
+  also x10 to x15, the rest a frame slot. Every load, store and slice is bounds-checked (`brk #1` on a violation),
+  constant indexes into statics are checked at compile time. Atomics use exclusive load and store, so ARMv8.0
+  processors (Cortex-A72) run them.
+- `tests/test_pca64.py` is the proof it agrees with `pc`: random programs in five groups are compiled by both, the x86
+  one runs natively, the AArch64 one under `qemu-system-aarch64`, and results and traps must match
+  (`FUZZ=3000 python3 tests/test_pca64.py` for a long run).
+
+It is Python because that is the quickest way to a second back end that can be checked against the first. The follow-up
+is the same back end inside `pc`, so that the ARM build of NeOS needs no Python.

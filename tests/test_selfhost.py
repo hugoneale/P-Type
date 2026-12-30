@@ -424,6 +424,28 @@ for what, prog in TRAPS.items():
     rc, out = run_elf(elf)
     check(rc == -4, 'traps (SIGILL) on %s: rc %d' % (what, rc))
 
+# 4b. `map N`: one line for each function, its address and its name, on a file descriptor the build opens. The program is the
+# same bytes with and without the line, and with nothing open there no map is written and nothing fails
+import tempfile
+MAPSRC = 'fn helper x:i64 -> i64\n  y = 0\n  for i 0 x\n    y = add y i\n  end\n  ret y\nendfn\nmap 3\nfn main -> i64 !os\n  r = call helper 6\n  ret r\nendfn\n'
+with tempfile.TemporaryDirectory() as td:
+    mp = os.path.join(td, 'm')
+    r = subprocess.run(['sh', '-c', 'exec "$0" 3> "$1"', SEED, mp], input=MAPSRC.encode(), capture_output=True)
+    mlines = open(mp).read().split('\n')
+rc0, plain, _ = compile_with(SEED, MAPSRC.replace('map 3\n', ''))
+rc1, nofd, _ = compile_with(SEED, MAPSRC)
+addr = {l.split(' ')[1]: int(l.split(' ')[0], 16) for l in mlines if l}
+check(r.returncode == 0 and mlines[-1] == '' and [l[17:] for l in mlines[:-1]] == ['helper', 'main'] and all(len(l.split(' ')[0]) == 16 for l in mlines[:-1]),
+      'map 3 writes one line a function, address then name: %r' % mlines)
+check(0x400000 < addr.get('helper', 0) < addr.get('main', 0) < 0x400000 + len(r.stdout), 'the addresses are inside the program, in the order of the source')
+check(r.stdout == plain == nofd and rc0 == rc1 == 0, 'the program is the same bytes with the map, without the line, and with nothing open to take the map')
+first = r.stdout.find(b'\xe8')            # the start code's call of main is the first call in the program
+check(first > 0 and 0x400000 + first + 5 + int.from_bytes(r.stdout[first + 1:first + 5], 'little', signed=True) == addr.get('main'),
+      'the start code calls the address the map gives for main')
+for bad, what in (('map 2\n', 'a descriptor below 3'), ('map 10\n', 'a descriptor above 9'), ('map\n', 'no descriptor'), ('map x\n', 'a word for a descriptor')):
+    rcb, _, errb = compile_with(SEED, bad + 'fn main -> i64\n  ret 0\nendfn\n')
+    check(rcb == 1 and errb.startswith('pc: error 87'), 'map: %s is error 87 (%r)' % (what, errb))
+
 # 5. a bare-metal kernel: multiboot, its own switch to long mode, VGA text, port I/O, then QEMU power-off with the result
 import shutil
 booted = 'skipped (no qemu-system-x86_64)'

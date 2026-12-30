@@ -116,6 +116,7 @@ const K_AADD 0x64646161
 const K_AXCHG 0x6768637861
 const K_ACAS 0x73616361
 const K_USER 0x72657375
+const K_MAP 0x70616d
 ; ---------------------------------------------------------------- layout
 const CODEVA 0x400000
 const DATAVA 0x10000000
@@ -190,6 +191,8 @@ const VATK 54
 const VATOP 55
 ; `ret` lines of the function so far
 const VARETS 56
+; the file descriptor the map of functions goes to (`map N`), 0 for none
+const VMAPFD 60
 ; a function of at most INLMAX statements (a call counts as three) is compiled into the loops that call it, up to three deep; outside
 ; loops only one of INLMIN statements, where a copy is about as long as a call
 const INLMAX 24
@@ -219,6 +222,7 @@ static IAR 2048
 static PICK 196608
 static SLT 131072
 static TRP 131072
+static MAPB 65536
 
 ; ---------------------------------------------------------------- cells, errors
 fn vget k:i64 -> i64
@@ -5091,6 +5095,100 @@ fn target1 !os
   call vset VDATA 0x648000
 endfn
 
+; `map N` at the top level: when the program is compiled, write one line for each function, its address as 16 hex digits and its
+; name, to file descriptor N (3 to 9). The build opens it (`pc < in.p > out 3> out.map`); with nothing open there the map is
+; simply not written. The compiled program is byte for byte the same with and without the line.
+fn map1 !os
+  nt = call vget VNTOK
+  if ne nt 2
+    call die 87
+  end
+  ok = call isnum 1
+  if eq ok 0
+    call die 87
+  end
+  n = call num 1
+  if lt n 3
+    call die 87
+  end
+  if gt n 9
+    call die 87
+  end
+  call vset VMAPFD n
+endfn
+
+fn mapflush n:i64 -> i64 !os
+  fd = call vget VMAPFD
+  b = static MAPB
+  p = 0
+  while ult p n
+    m = sub n p
+    w = slice b p m
+    r = syscall 1 fd w
+    if le r 0
+      ; nobody opened it, or it is full: the map is given up, the program is not
+      call vset VMAPFD 0
+      break
+    end
+    p = add p r
+  end
+  ret 0
+endfn
+
+fn writemap !os
+  fd = call vget VMAPFD
+  if eq fd 0
+    ret
+  end
+  s = static SRC
+  b = static MAPB
+  cb = call vget VCBASE
+  k = call vget VNFN
+  n = 0
+  for j 0 k
+    at = call fget j 2
+    if ge at 0
+      a = call fget j 0
+      l = call fget j 1
+      if ugt l 200
+        l = 200
+      end
+      x = add cb at
+      for d 0 16
+        sh = sub 15 d
+        sh = mul sh 4
+        c = shr x sh
+        c = and c 15
+        if ult c 10
+          c = add c 48
+        else
+          c = add c 87
+        end
+        st8 b n c
+        n = add n 1
+      end
+      st8 b n 32
+      n = add n 1
+      for i 0 l
+        q = add a i
+        c = ld8 s q
+        st8 b n c
+        n = add n 1
+      end
+      st8 b n 10
+      n = add n 1
+      if ugt n 60000
+        n = call mapflush n
+        fd = call vget VMAPFD
+        if eq fd 0
+          ret
+        end
+      end
+    end
+  end
+  n = call mapflush n
+endfn
+
 fn pass1 !os
   call rewind
   infn = 0
@@ -5127,6 +5225,11 @@ fn pass1 !os
     end
     if eq v K_TARGET
       call target1
+    end
+    if eq v K_MAP
+      if eq infn 0
+        call map1
+      end
     end
     if eq v K_IMPORT
       call die 82
@@ -5166,6 +5269,12 @@ fn pass2 !os
     end
     if eq v K_TARGET
       h = 1
+    end
+    if eq v K_MAP
+      inf = call vget VINFN
+      if eq inf 0
+        h = 1
+      end
     end
     if eq h 0
       inf = call vget VINFN
@@ -5518,5 +5627,6 @@ fn main -> i64 !os
   call fixcalls
   call elfhdr
   call writeout
+  call writemap
   ret 0
 endfn

@@ -13,7 +13,7 @@ PARTS = [
     ('verify', 'Verifier', 'Parses, then checks types, bounds and capabilities. The one part everything trusts.', ['pcore.py']),
     ('optimise', 'Optimiser', 'Tidies, inlines, and picks settings per function', ['popt.py', 'plearn.py', 'ptune.py']),
     ('x86_64', 'x86-64', 'PCs and servers', ['px86.py', 'prt.py']),
-    ('aarch64', 'AArch64', 'ARM machines, and bare metal', ['pa64.py', 'pa64bare.py']),
+    ('aarch64', 'AArch64', 'ARM machines, and bare metal; pca64 reads what pc reads', ['pa64.py', 'pa64bare.py', 'pca64.py']),
     ('riscv64', 'RISC-V', 'RISC-V machines', ['prv64.py']),
     ('design', 'Design', 'dP pages and their script', ['dp.py', 'pjs.py']),
     ('tools', 'Tools', 'Commands, reports and packages', ['pcli.py', 'preport.py', 'ppm.py']),

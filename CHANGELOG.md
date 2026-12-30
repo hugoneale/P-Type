@@ -43,6 +43,11 @@
   suites, the self-hosted compiler rebuilding itself, compiled programs compared byte for byte, broken and random programs, and speed.
   `p studio change` keeps the record of a change beside its code. The Studio never merges. See `docs/STUDIO.md` and `tests/test_studio.py`.
   A test file that `tests/run_all.sh` does not name now runs too.
+- **`pc`: `map N` writes a map of the functions.** A top-level line `map 3` makes the self-hosted compiler write one line for each
+  function, address then name, to file descriptor 3 (`pc < in.p > out.bin 3> out.map`). The compiled program is byte for byte the same
+  with and without the line, and with nothing open at that descriptor no map is written. For NeOS (roadmap 5.3): the addresses of a
+  kernel crash become function names. Error 87 for anything but one number from 3 to 9. Seed rebuilt, fixpoint holds; seven new
+  checks in `tests/test_selfhost.py`.
 
 - **Contract types: `time`, `conf`, `src`, `epi`, and `claim` records.** A value of one of the four can only be made by its own form
   (`time(s)`, `conf(n)`, `src(Src.told, ref)`, `epi(Epi.stated)`), is carried by typed parameters, results and struct fields, and is refused

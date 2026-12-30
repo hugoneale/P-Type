@@ -1,114 +1,350 @@
 [
  {
   "case": "undeclared name",
-  "C (gcc)": {
-   "tokens": 98,
-   "bytes": 354,
-   "text": "/home/claude/p-language/tools/errors/e1.c: In function \u2018f\u2019:\n/home/claude/p-language/tools/errors/e1.c:3:21: error: \u2018b\u2019 undeclared (first use in this function)\n    3 |     int64_t x = a + b;\n      |                     ^\n/home/claude/p-language/tools/errors/e1.c:3:21: note: each undeclared identifier is reported only once for each function it appears in"
+  "C": {
+   "default": {
+    "tokens": 74,
+    "bytes": 243,
+    "text": "e1.c: In function \u2018f\u2019:\ne1.c:3:21: error: \u2018b\u2019 undeclared (first use in this function)\n    3 |     int64_t x = a + b;\n      |                     ^\ne1.c:3:21: note: each undeclared identifier is reported only once for each function it appears in"
+   },
+   "short": {
+    "tokens": 56,
+    "bytes": 182,
+    "text": "e1.c: In function \u2018f\u2019:\ne1.c:3:21: error: \u2018b\u2019 undeclared (first use in this function)\ne1.c:3:21: note: each undeclared identifier is reported only once for each function it appears in"
+   }
+  },
+  "C++": {
+   "default": {
+    "tokens": 54,
+    "bytes": 153,
+    "text": "e1.c: In function \u2018int64_t f(int64_t)\u2019:\ne1.c:3:21: error: \u2018b\u2019 was not declared in this scope\n    3 |     int64_t x = a + b;\n      |                     ^"
+   },
+   "short": {
+    "tokens": 35,
+    "bytes": 92,
+    "text": "e1.c: In function \u2018int64_t f(int64_t)\u2019:\ne1.c:3:21: error: \u2018b\u2019 was not declared in this scope"
+   }
   },
   "Rust": {
-   "tokens": 102,
-   "bytes": 369,
-   "text": "error[E0425]: cannot find value `b` in this scope\n --> /home/claude/p-language/tools/errors/e1.rs:2:17\n  |\n2 |     let x = a + b;\n  |                 ^\n  |\nhelp: a local variable with a similar name exists\n  |\n2 -     let x = a + b;\n2 +     let x = a + a;\n  |\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0425`."
+   "default": {
+    "tokens": 112,
+    "bytes": 356,
+    "text": "error[E0425]: cannot find value `b` in this scope\n --> e1.rs:2:17\n  |\n2 |     let x = a + b;\n  |                 ^ not found in this scope\n  |\nhelp: a local variable with a similar name exists\n  |\n2 -     let x = a + b;\n2 +     let x = a + a;\n  |\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0425`."
+   },
+   "short": {
+    "tokens": 39,
+    "bytes": 126,
+    "text": "e1.rs:2:17: error[E0425]: cannot find value `b` in this scope: not found in this scope\nerror: aborting due to 1 previous error"
+   }
+  },
+  "Go": {
+   "default": {
+    "tokens": 11,
+    "bytes": 24,
+    "text": "e1.go:4:11: undefined: b"
+   },
+   "short": {
+    "tokens": 11,
+    "bytes": 24,
+    "text": "e1.go:4:11: undefined: b"
+   }
   },
   "Java": {
-   "tokens": 56,
-   "bytes": 240,
-   "text": "/home/claude/p-language/tools/errors/e1.java:1: error: cannot find symbol\nclass E1 { static long f(long a) { long x = a + b; return x; } }\n                                                ^\n  symbol:   variable b\n  location: class E1\n1 error"
+   "default": {
+    "tokens": 53,
+    "bytes": 203,
+    "text": "e1.java:1: error: cannot find symbol\nclass E1 { static long f(long a) { long x = a + b; return x; } }\n                                                ^\n  symbol:   variable b\n  location: class E1\n1 error"
+   },
+   "short": {
+    "tokens": 53,
+    "bytes": 203,
+    "text": "e1.java:1: error: cannot find symbol\nclass E1 { static long f(long a) { long x = a + b; return x; } }\n                                                ^\n  symbol:   variable b\n  location: class E1\n1 error"
+   }
   },
-  "P": {
-   "tokens": 19,
-   "bytes": 68,
-   "text": "REJECTED: line 2: unknown value 'b' (declare it first: name = value)"
+  "C#": {
+   "default": {
+    "tokens": 25,
+    "bytes": 77,
+    "text": "e1.cs(2,42): error CS0103: The name 'b' does not exist in the current context"
+   },
+   "short": {
+    "tokens": 25,
+    "bytes": 77,
+    "text": "e1.cs(2,42): error CS0103: The name 'b' does not exist in the current context"
+   }
   },
-  "P --json": {
-   "tokens": 63,
-   "bytes": 162,
-   "text": "{\"ok\": false, \"error\": \"line 2: unknown value 'b' (declare it first: name = value)\", \"line\": 2, \"source\": \"x = add a b\", \"hint\": \"declare it first: name = value\"}"
+  "P-Type": {
+   "default": {
+    "tokens": 125,
+    "bytes": 360,
+    "text": "error[E-UNKNOWN-NAME]: unknown value 'b' (declare it first: name = value)\n  --> e1.p:2\n   |\n  2| x = add a b\n   |\n  hint: declare it first: name = value\n  usual fixes:\n    - declare accumulators before the loop\n    - names assigned inside if/for/loop do not exist after `end`\n  context:\n    1: fn f a:i64 -> i64\n    2:   x = add a b\n    3:   ret x\n    4: endfn"
+   },
+   "short": {
+    "tokens": 25,
+    "bytes": 73,
+    "text": "E-UNKNOWN-NAME e1.p:2: unknown value 'b' (declare it first: name = value)"
+   }
   }
  },
  {
   "case": "wrong argument count",
-  "C (gcc)": {
-   "tokens": 111,
-   "bytes": 377,
-   "text": "/home/claude/p-language/tools/errors/e2.c: In function \u2018f\u2019:\n/home/claude/p-language/tools/errors/e2.c:3:31: error: too few arguments to function \u2018g\u2019\n    3 | int64_t f(int64_t a) { return g(a); }\n      |                               ^\n/home/claude/p-language/tools/errors/e2.c:2:9: note: declared here\n    2 | int64_t g(int64_t a, int64_t b) { return a * b; }\n      |         ^"
+  "C": {
+   "default": {
+    "tokens": 93,
+    "bytes": 266,
+    "text": "e2.c: In function \u2018f\u2019:\ne2.c:3:31: error: too few arguments to function \u2018g\u2019\n    3 | int64_t f(int64_t a) { return g(a); }\n      |                               ^\ne2.c:2:9: note: declared here\n    2 | int64_t g(int64_t a, int64_t b) { return a * b; }\n      |         ^"
+   },
+   "short": {
+    "tokens": 40,
+    "bytes": 104,
+    "text": "e2.c: In function \u2018f\u2019:\ne2.c:3:31: error: too few arguments to function \u2018g\u2019\ne2.c:2:9: note: declared here"
+   }
+  },
+  "C++": {
+   "default": {
+    "tokens": 113,
+    "bytes": 312,
+    "text": "e2.c: In function \u2018int64_t f(int64_t)\u2019:\ne2.c:3:32: error: too few arguments to function \u2018int64_t g(int64_t, int64_t)\u2019\n    3 | int64_t f(int64_t a) { return g(a); }\n      |                               ~^~~\ne2.c:2:9: note: declared here\n    2 | int64_t g(int64_t a, int64_t b) { return a * b; }\n      |         ^"
+   },
+   "short": {
+    "tokens": 57,
+    "bytes": 147,
+    "text": "e2.c: In function \u2018int64_t f(int64_t)\u2019:\ne2.c:3:32: error: too few arguments to function \u2018int64_t g(int64_t, int64_t)\u2019\ne2.c:2:9: note: declared here"
+   }
   },
   "Rust": {
-   "tokens": 193,
-   "bytes": 611,
-   "text": "error[E0061]: this function takes 2 arguments but 1 argument was supplied\n --> /home/claude/p-language/tools/errors/e2.rs:2:23\n  |\n2 | fn f(a: i64) -> i64 { g(a) }\n  |                       ^--- argument #2 of type `i64` is missing\n  |\nnote: function defined here\n --> /home/claude/p-language/tools/errors/e2.rs:1:4\n  |\n1 | fn g(a: i64, b: i64) -> i64 { a * b }\n  |    ^         ------\nhelp: provide the argument\n  |\n2 | fn f(a: i64) -> i64 { g(a, /* i64 */) }\n  |                          +++++++++++\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0061`."
+   "default": {
+    "tokens": 176,
+    "bytes": 537,
+    "text": "error[E0061]: this function takes 2 arguments but 1 argument was supplied\n --> e2.rs:2:23\n  |\n2 | fn f(a: i64) -> i64 { g(a) }\n  |                       ^--- argument #2 of type `i64` is missing\n  |\nnote: function defined here\n --> e2.rs:1:4\n  |\n1 | fn g(a: i64, b: i64) -> i64 { a * b }\n  |    ^         ------\nhelp: provide the argument\n  |\n2 | fn f(a: i64) -> i64 { g(a, /* i64 */) }\n  |                          +++++++++++\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0061`."
+   },
+   "short": {
+    "tokens": 36,
+    "bytes": 125,
+    "text": "e2.rs:2:23: error[E0061]: this function takes 2 arguments but 1 argument was supplied\nerror: aborting due to 1 previous error"
+   }
+  },
+  "Go": {
+   "default": {
+    "tokens": 30,
+    "bytes": 80,
+    "text": "e2.go:4:37: not enough arguments in call to g\n\thave (int64)\n\twant (int64, int64)"
+   },
+   "short": {
+    "tokens": 30,
+    "bytes": 80,
+    "text": "e2.go:4:37: not enough arguments in call to g\n\thave (int64)\n\twant (int64, int64)"
+   }
   },
   "Java": {
-   "tokens": 88,
-   "bytes": 408,
-   "text": "/home/claude/p-language/tools/errors/e2.java:1: error: method g in class E2 cannot be applied to given types;\nclass E2 { static long g(long a, long b) { return a * b; } static long f(long a) { return g(a); } }\n                                                                                          ^\n  required: long,long\n  found:    long\n  reason: actual and formal argument lists differ in length\n1 error"
+   "default": {
+    "tokens": 83,
+    "bytes": 371,
+    "text": "e2.java:1: error: method g in class E2 cannot be applied to given types;\nclass E2 { static long g(long a, long b) { return a * b; } static long f(long a) { return g(a); } }\n                                                                                          ^\n  required: long,long\n  found:    long\n  reason: actual and formal argument lists differ in length\n1 error"
+   },
+   "short": {
+    "tokens": 83,
+    "bytes": 371,
+    "text": "e2.java:1: error: method g in class E2 cannot be applied to given types;\nclass E2 { static long g(long a, long b) { return a * b; } static long f(long a) { return g(a); } }\n                                                                                          ^\n  required: long,long\n  found:    long\n  reason: actual and formal argument lists differ in length\n1 error"
+   }
   },
-  "P": {
-   "tokens": 14,
-   "bytes": 41,
-   "text": "REJECTED: line 6: 'g' takes 2 args, got 1"
+  "C#": {
+   "default": {
+    "tokens": 35,
+    "bytes": 121,
+    "text": "e2.cs(3,36): error CS7036: There is no argument given that corresponds to the required parameter 'b' of 'E.G(long, long)'"
+   },
+   "short": {
+    "tokens": 35,
+    "bytes": 121,
+    "text": "e2.cs(3,36): error CS7036: There is no argument given that corresponds to the required parameter 'b' of 'E.G(long, long)'"
+   }
   },
-  "P --json": {
-   "tokens": 44,
-   "bytes": 94,
-   "text": "{\"ok\": false, \"error\": \"line 6: 'g' takes 2 args, got 1\", \"line\": 6, \"source\": \"r = call g a\"}"
+  "P-Type": {
+   "default": {
+    "tokens": 88,
+    "bytes": 181,
+    "text": "error[E-GENERIC]: 'g' takes 2 args, got 1\n  --> e2.p:6\n   |\n  6| r = call g a\n   |\n  context:\n    4: endfn\n    5: fn f a:i64 -> i64\n    6:   r = call g a\n    7:   ret r\n    8: endfn"
+   },
+   "short": {
+    "tokens": 21,
+    "bytes": 41,
+    "text": "E-GENERIC e2.p:6: 'g' takes 2 args, got 1"
+   }
   }
  },
  {
-  "case": "type mismatch (buffer used as number)",
-  "C (gcc)": {
-   "tokens": 127,
-   "bytes": 468,
-   "text": "/home/claude/p-language/tools/errors/e3.c: In function \u2018f\u2019:\n/home/claude/p-language/tools/errors/e3.c:2:85: warning: assignment to \u2018int64_t\u2019 {aka \u2018long int\u2019} from \u2018uint8_t *\u2019 {aka \u2018unsigned char *\u2019} makes integer from pointer without a cast [-Wint-conversion]\n    2 | int64_t f(uint8_t *s, int64_t n) { int64_t t = 0; for (int64_t i = 0; i < n; i++) t += s + i; return t; }\n      |                                                                                     ^~"
+  "case": "buffer used as a number",
+  "C": {
+   "default": {
+    "tokens": 120,
+    "bytes": 390,
+    "text": "e3.c: In function \u2018f\u2019:\ne3.c:2:85: warning: assignment to \u2018int64_t\u2019 {aka \u2018long int\u2019} from \u2018uint8_t *\u2019 {aka \u2018unsigned char *\u2019} makes integer from pointer without a cast [-Wint-conversion]\n    2 | int64_t f(uint8_t *s, int64_t n) { int64_t t = 0; for (int64_t i = 0; i < n; i++) t += s; return t; }\n      |                                                                                     ^~"
+   },
+   "short": {
+    "tokens": 62,
+    "bytes": 185,
+    "text": "e3.c: In function \u2018f\u2019:\ne3.c:2:85: warning: assignment to \u2018int64_t\u2019 {aka \u2018long int\u2019} from \u2018uint8_t *\u2019 {aka \u2018unsigned char *\u2019} makes integer from pointer without a cast [-Wint-conversion]"
+   }
+  },
+  "C++": {
+   "default": {
+    "tokens": 145,
+    "bytes": 593,
+    "text": "e3.c: In function \u2018int64_t f(uint8_t*, int64_t)\u2019:\ne3.c:2:85: error: invalid conversion from \u2018uint8_t*\u2019 {aka \u2018unsigned char*\u2019} to \u2018int64_t\u2019 {aka \u2018long int\u2019} [-fpermissive]\n    2 | int64_t f(uint8_t *s, int64_t n) { int64_t t = 0; for (int64_t i = 0; i < n; i++) t += s; return t; }\n      |                                                                                   ~~^~~~\n      |                                                                                     |\n      |                                                                                     uint8_t* {aka unsigned char*}"
+   },
+   "short": {
+    "tokens": 66,
+    "bytes": 170,
+    "text": "e3.c: In function \u2018int64_t f(uint8_t*, int64_t)\u2019:\ne3.c:2:85: error: invalid conversion from \u2018uint8_t*\u2019 {aka \u2018unsigned char*\u2019} to \u2018int64_t\u2019 {aka \u2018long int\u2019} [-fpermissive]"
+   }
   },
   "Rust": {
-   "tokens": 120,
-   "bytes": 551,
-   "text": "error[E0369]: cannot add `usize` to `&[u8]`\n --> /home/claude/p-language/tools/errors/e3.rs:1:76\n  |\n1 | fn f(s: &[u8], n: usize) -> u64 { let mut t = 0u64; for i in 0..n { t += s + i; } t }\n  |                                                                          - ^ - usize\n  |                                                                          |\n  |                                                                          &[u8]\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0369`."
+   "default": {
+    "tokens": 343,
+    "bytes": 991,
+    "text": "error[E0277]: cannot add-assign `&[u8]` to `u64`\n --> e3.rs:1:71\n  |\n1 | fn f(s: &[u8], n: usize) -> u64 { let mut t = 0u64; for i in 0..n { t += s; } t }\n  |                                                                       ^^ no implementation for `u64 += &[u8]`\n  |\n  = help: the trait `AddAssign<&[u8]>` is not implemented for `u64`\nhelp: `u64` implements trait `AddAssign<Rhs>`\n --> /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/arith.rs:786:8\n  |\n  = note: `AddAssign`\n ::: /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/arith.rs:799:0\n  |\n  = note: in this macro invocation\n --> /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/internal_macros.rs:61:8\n  |\n  = note: `AddAssign<&u64>`\n  = note: this error originates in the macro `add_assign_impl` (in Nightly builds, run with -Z macro-backtrace for more info)\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0277`."
+   },
+   "short": {
+    "tokens": 51,
+    "bytes": 138,
+    "text": "e3.rs:1:71: error[E0277]: cannot add-assign `&[u8]` to `u64`: no implementation for `u64 += &[u8]`\nerror: aborting due to 1 previous error"
+   }
+  },
+  "Go": {
+   "default": {
+    "tokens": 25,
+    "bytes": 72,
+    "text": "e3.go:6:3: invalid operation: t += s (mismatched types int64 and []byte)"
+   },
+   "short": {
+    "tokens": 25,
+    "bytes": 72,
+    "text": "e3.go:6:3: invalid operation: t += s (mismatched types int64 and []byte)"
+   }
   },
   "Java": {
-   "tokens": 89,
-   "bytes": 353,
-   "text": "/home/claude/p-language/tools/errors/e3.java:1: error: bad operand types for binary operator '+'\nclass E3 { static long f(byte[] s, long n) { long t = 0; for (long i = 0; i < n; i++) t += s + i; return t; } }\n                                                                                             ^\n  first type:  byte[]\n  second type: long\n1 error"
+   "default": {
+    "tokens": 77,
+    "bytes": 307,
+    "text": "e3.java:1: error: bad operand types for binary operator '+'\nclass E3 { static long f(byte[] s, long n) { long t = 0; for (long i = 0; i < n; i++) t += s; return t; } }\n                                                                                        ^\n  first type:  long\n  second type: byte[]\n1 error"
+   },
+   "short": {
+    "tokens": 77,
+    "bytes": 307,
+    "text": "e3.java:1: error: bad operand types for binary operator '+'\nclass E3 { static long f(byte[] s, long n) { long t = 0; for (long i = 0; i < n; i++) t += s; return t; } }\n                                                                                        ^\n  first type:  long\n  second type: byte[]\n1 error"
+   }
   },
-  "P": {
-   "tokens": 17,
-   "bytes": 57,
-   "text": "REJECTED: line 4: 's' is a buf, an integer is needed here"
+  "C#": {
+   "default": {
+    "tokens": 31,
+    "bytes": 98,
+    "text": "e3.cs(2,80): error CS0019: Operator '+=' cannot be applied to operands of type 'long' and 'byte[]'"
+   },
+   "short": {
+    "tokens": 31,
+    "bytes": 98,
+    "text": "e3.cs(2,80): error CS0019: Operator '+=' cannot be applied to operands of type 'long' and 'byte[]'"
+   }
   },
-  "P --json": {
-   "tokens": 47,
-   "bytes": 109,
-   "text": "{\"ok\": false, \"error\": \"line 4: 's' is a buf, an integer is needed here\", \"line\": 4, \"source\": \"t = add t s\"}"
+  "P-Type": {
+   "default": {
+    "tokens": 113,
+    "bytes": 248,
+    "text": "error[E-TYPE-BUF]: 's' is a buf, an integer is needed here\n  --> e3.p:4\n   |\n  4| t = add t s\n   |\n  usual fixes:\n    - use `n = len s` or `x = ld8 s i`\n  context:\n    2:   t = 0\n    3:   for i 0 n\n    4:     t = add t s\n    5:   end\n    6:   ret t"
+   },
+   "short": {
+    "tokens": 23,
+    "bytes": 58,
+    "text": "E-TYPE-BUF e3.p:4: 's' is a buf, an integer is needed here"
+   }
   }
  },
  {
   "case": "missing return on a path",
-  "C (gcc)": {
-   "tokens": 0,
-   "bytes": 0,
-   "text": ""
+  "C": {
+   "default": {
+    "tokens": 0,
+    "bytes": 0,
+    "text": ""
+   },
+   "short": {
+    "tokens": 0,
+    "bytes": 0,
+    "text": ""
+   }
+  },
+  "C++": {
+   "default": {
+    "tokens": 71,
+    "bytes": 232,
+    "text": "e4.c: In function \u2018int64_t f(int64_t)\u2019:\ne4.c:2:49: warning: control reaches end of non-void function [-Wreturn-type]\n    2 | int64_t f(int64_t a) { if (a > 1) { return 1; } }\n      |                                                 ^"
+   },
+   "short": {
+    "tokens": 39,
+    "bytes": 116,
+    "text": "e4.c: In function \u2018int64_t f(int64_t)\u2019:\ne4.c:2:49: warning: control reaches end of non-void function [-Wreturn-type]"
+   }
   },
   "Rust": {
-   "tokens": 167,
-   "bytes": 570,
-   "text": "error[E0317]: `if` may be missing an `else` clause\n --> /home/claude/p-language/tools/errors/e4.rs:1:23\n  |\n1 | fn f(a: i64) -> i64 { if a > 1 { return 1; } }\n  |                 ---   ^^^^^^^^^^^^^^^^^^^^^^ expected `i64`, found `()`\n  |                 |\n  |                 expected `i64` because of this return type\n  |\n  = note: `if` expressions without `else` evaluate to `()`\n  = help: consider adding an `else` block that evaluates to the expected type\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0317`."
+   "default": {
+    "tokens": 156,
+    "bytes": 533,
+    "text": "error[E0317]: `if` may be missing an `else` clause\n --> e4.rs:1:23\n  |\n1 | fn f(a: i64) -> i64 { if a > 1 { return 1; } }\n  |                 ---   ^^^^^^^^^^^^^^^^^^^^^^ expected `i64`, found `()`\n  |                 |\n  |                 expected `i64` because of this return type\n  |\n  = note: `if` expressions without `else` evaluate to `()`\n  = help: consider adding an `else` block that evaluates to the expected type\n\nerror: aborting due to 1 previous error\n\nFor more information about this error, try `rustc --explain E0317`."
+   },
+   "short": {
+    "tokens": 44,
+    "bytes": 130,
+    "text": "e4.rs:1:23: error[E0317]: `if` may be missing an `else` clause: expected `i64`, found `()`\nerror: aborting due to 1 previous error"
+   }
+  },
+  "Go": {
+   "default": {
+    "tokens": 10,
+    "bytes": 25,
+    "text": "e4.go:7:1: missing return"
+   },
+   "short": {
+    "tokens": 10,
+    "bytes": 25,
+    "text": "e4.go:7:1: missing return"
+   }
   },
   "Java": {
-   "tokens": 49,
-   "bytes": 213,
-   "text": "/home/claude/p-language/tools/errors/e4.java:1: error: missing return statement\nclass E4 { static long f(long a) { if (a > 1) { return 1; } } }\n                                                            ^\n1 error"
+   "default": {
+    "tokens": 42,
+    "bytes": 176,
+    "text": "e4.java:1: error: missing return statement\nclass E4 { static long f(long a) { if (a > 1) { return 1; } } }\n                                                            ^\n1 error"
+   },
+   "short": {
+    "tokens": 42,
+    "bytes": 176,
+    "text": "e4.java:1: error: missing return statement\nclass E4 { static long f(long a) { if (a > 1) { return 1; } } }\n                                                            ^\n1 error"
+   }
   },
-  "P": {
-   "tokens": 11,
-   "bytes": 41,
-   "text": "REJECTED: fn f: must end with ret or trap"
+  "C#": {
+   "default": {
+    "tokens": 25,
+    "bytes": 73,
+    "text": "e4.cs(2,17): error CS0161: 'E.F(long)': not all code paths return a value"
+   },
+   "short": {
+    "tokens": 25,
+    "bytes": 73,
+    "text": "e4.cs(2,17): error CS0161: 'E.F(long)': not all code paths return a value"
+   }
   },
-  "P --json": {
-   "tokens": 23,
-   "bytes": 57,
-   "text": "{\"ok\": false, \"error\": \"fn f: must end with ret or trap\"}"
+  "P-Type": {
+   "default": {
+    "tokens": 87,
+    "bytes": 204,
+    "text": "error[E-NO-RET]: fn f: must end with ret or trap\n  --> e4.p:4\n   |\n  4| end\n   |\n  usual fixes:\n    - finish with `ret x` or `trap`\n  context:\n    2:   if gt a 1\n    3:     ret 1\n    4:   end\n    5: endfn"
+   },
+   "short": {
+    "tokens": 20,
+    "bytes": 48,
+    "text": "E-NO-RET e4.p:4: fn f: must end with ret or trap"
+   }
   }
  }
 ]

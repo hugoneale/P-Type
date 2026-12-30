@@ -14,6 +14,7 @@
   p dp FILE.dp [-o out.html|out.svg]    render a dP design file (see docs/dP.md)
   p test FILE [--bench]                 tP: run test blocks (VM and native), fuzz targets (VM vs native) and benchmarks
   p op FILE [-o OUT.p]                  oP: expand motion sugar (slot/spring/anim/track/play) to core P that the self-hosted compiler reads
+  p studio                              open P-Type Studio: the map, functions, changes and scoreboard (p studio help)
   p x SCRIPT.xp                         xP: run a script (top-level statements, say/print built-ins)
 Exit code 0 = ok, 1 = rejected or trapped."""
 import sys, os, re, json, platform, ctypes, mmap, struct
@@ -293,6 +294,10 @@ def main(argv):
         print('  portable  PTH1 binary: verified again at load, then compiled for whatever machine loads it')
         print('not yet: x86-32, arm32, wasm')
         return 0
+    if cmd == 'studio':
+        sys.path.insert(0, os.path.dirname(HERE))
+        from studio import cli
+        return cli.main(rest)
     if cmd == 'dp':
         import dp
         return dp.main(rest)

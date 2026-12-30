@@ -1,27 +1,24 @@
-<p align="center"><img src="docs/img/p-type-banner.png" alt="P-Type" width="100%"></p>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/banner-dark.png"><img src="docs/look/banner-light.png" alt="P-Type: a systems language that checks every memory access and ships as one small program" width="100%"></picture>
 
 <p align="center">
-<b>A verified systems language with its own compiler, built to be written by people and AI alike.</b>
+<a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-1.1.0-0B84AE?style=flat-square&labelColor=30363D" alt="release 1.1.0"></a>
+<a href="tests/run_all.sh"><img src="https://img.shields.io/badge/test_suites-23-147A4B?style=flat-square&labelColor=30363D" alt="23 test suites"></a>
+<img src="https://img.shields.io/badge/targets-x86--64_%C2%B7_AArch64_%C2%B7_RISC--V_%C2%B7_bare_metal-4A5568?style=flat-square&labelColor=30363D" alt="targets: x86-64, AArch64, RISC-V and bare metal">
+<a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-4A5568?style=flat-square&labelColor=30363D" alt="MIT licence"></a>
 </p>
 
 <p align="center">
-<a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-1.1.0-7FDCFF?style=flat-square&labelColor=111832" alt="release 1.1.0"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-EEF2FF?style=flat-square&labelColor=111832" alt="MIT licence"></a>
-<img src="https://img.shields.io/badge/targets-x86--64%20%C2%B7%20AArch64%20%C2%B7%20RISC--V%20%C2%B7%20bare%20metal-A86BFF?style=flat-square&labelColor=111832" alt="targets">
-<img src="https://img.shields.io/badge/tests-17%20suites-5DFF9B?style=flat-square&labelColor=111832" alt="17 test suites">
+<a href="#install">Install</a> &nbsp;·&nbsp;
+<a href="#how-it-compares">How it compares</a> &nbsp;·&nbsp;
+<a href="#a-quick-tour">Tour</a> &nbsp;·&nbsp;
+<a href="#the-family">Family</a> &nbsp;·&nbsp;
+<a href="#safety">Safety</a> &nbsp;·&nbsp;
+<a href="#documentation">Docs</a>
 </p>
 
-<p align="center">
-<a href="#install">Install</a> ·
-<a href="#a-quick-tour">Tour</a> ·
-<a href="#the-family">Family</a> ·
-<a href="#performance">Performance</a> ·
-<a href="#safety">Safety</a> ·
-<a href="#documentation">Docs</a> ·
-<a href="CHANGELOG.md">Changelog</a>
-</p>
-
----
+P-Type compiles to native code for x86-64, AArch64 and RISC-V, and to kernels that boot. Every program passes a
+**verifier** first: memory is bounds-checked, nothing is undefined, and a function reaches the outside world only
+through the **capabilities** it declares. The compiler is written in P-Type and rebuilds itself byte for byte.
 
 ```text
 fn fnv s:buf h -> i64
@@ -32,34 +29,35 @@ fn fnv s:buf h -> i64
 endfn
 ```
 
-P-Type compiles to native code for x86-64, AArch64 and RISC-V, and to bootable kernels. Every
-program passes a **verifier** before it runs: memory is bounds-checked, there is no undefined
-behaviour, and a function reaches the outside world only through the **capabilities** it
-declares. The compiler is written in P-Type and rebuilds itself byte for byte.
+## How it compares
 
-<table>
-<tr>
-<td width="25%" valign="top"><b>Verified</b><br>Types, bounds and capabilities are checked again every time a binary loads. A hostile binary is rejected, not run.</td>
-<td width="25%" valign="top"><b>Compact</b><br>The same algorithms as C in a third fewer tokens, so models write it cheaply and people read it quickly.</td>
-<td width="25%" valign="top"><b>Close to C</b><br>1.39x the time of gcc -O2 on average while checking every access; ties C on hashing.</td>
-<td width="25%" valign="top"><b>Self-hosting</b><br>A 41 KB compiler written in P-Type, with no C, assembler, linker or Python in its path.</td>
-</tr>
-</table>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/charts/overview-dark.png"><img src="docs/look/charts/overview-light.png" alt="P-Type beside C, C++, Rust, Go, Java, C#, JavaScript and Python: tokens, run time, memory, start-up, program size and compiler output" width="100%"></picture>
+
+| | P-Type | in context |
+|---|---|---|
+| **Memory at rest** | 0.5 MB | C 1.3, Go 1.9, Python 12, Java 39 |
+| **Program size** | 9 KB, stands alone | the same in static C is 711 KB, in Go 1.5 MB |
+| **Start-up** | 0.2 ms | C 0.9, Python 14, Java 38 |
+| **Tokens to write it** | 157 a task | 16 % fewer than C. Python (135) and Go (154) need fewer |
+| **Tokens to read an error** | 22 with `--report min` | Go 19, C# 29, rustc 43, gcc 53, each in its shortest setting. In full, P-Type prints 103 |
+| **Speed** | 1.49× the time of C | 1.52× with the reference compiler. C, C++, Rust, Go and Java are faster |
+
+**P-Type does not beat C on speed.** It is level with C on hashing (1.00×) and is furthest behind on deep recursion (2.53×). Every chart, the
+method and the raw numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Install
 
-P-Type needs Linux x86-64 for native code and Python 3.11 or later for the reference toolchain.
-There is nothing to build.
+P-Type needs Linux on x86-64 for native code, and Python 3.11 or later for the reference toolchain. There is nothing to build.
 
 ```sh
-git clone https://github.com/hugoneale/P-Language.git p-type && cd p-type
-bin/p version                        # P-Type 1.0.0
-bin/p run examples/core.p fib 30     # compile natively and run
-tests/run_all.sh                     # the full test suite (about two minutes)
+git clone https://github.com/hugoneale/P-Type.git && cd P-Type
+bin/p version                        # P-Type 1.1.0
+bin/p run examples/core.p fib 30     # compile and run
+tests/run_all.sh                     # every test
 ```
 
-Optional: `qemu-user` and cross gcc for the AArch64 and RISC-V tests, `qemu-system-x86_64` for the
-boot tests, node and Chromium for the dP browser tests.
+Optional: `qemu-user` and a cross gcc for the AArch64 and RISC-V tests, `qemu-system-x86_64` for the boot tests, node
+and Chromium for the dP browser tests.
 
 ## A quick tour
 
@@ -125,76 +123,68 @@ both forms mix freely. The full grammar is in [docs/LANGUAGE.md](docs/LANGUAGE.m
 
 ## The family
 
-<p align="center"><img src="docs/img/family.png" alt="The P-Type family: thirteen sister languages, each lit by one colour of the spectrum" width="100%"></p>
+Thirteen sister languages share one compiler, one verifier and one binary format, so a driver in sP, a test in tP and
+a model in aP link together with no glue. Pick one to see what it does.
 
-Thirteen sister languages share one compiler, one verifier and one binary format, so a driver in sP,
-a test in tP and a model in aP link together with no glue. Each takes one colour from the
-spectrum of the glass P, on its letter only.
-
-| | language | for | entry point |
-|---|---|---|---|
-| <img src="brand/family/tP-128.png" height="30" alt="tP"> | **Test** | tests, fuzzing, benchmarks | `test`, `expect`, `fuzz`, `bench`; `bin/p test` |
-| <img src="brand/family/sP-128.png" height="30" alt="sP"> | **System** | kernels and drivers | `device` and `reg` maps, checked `rd` and `wr` |
-| <img src="brand/family/xP-128.png" height="30" alt="xP"> | **Shell** | scripts and automation | `.xp` scripts; `bin/p x` |
-| <img src="brand/family/qP-128.png" height="30" alt="qP"> | **Query** | data and state | `query count\|sum\|min\|max\|first … where …` |
-| <img src="brand/family/dP-128.png" height="30" alt="dP"> | **Design** | interfaces and visual effects | `.dp` files; [lib/fx.p](lib/fx.p) |
-| <img src="brand/family/mP-128.png" height="30" alt="mP"> | **Media** | sound and media files | [lib/mp.p](lib/mp.p) |
-| <img src="brand/family/nP-128.png" height="30" alt="nP"> | **Network** | packets and protocols | [lib/np.p](lib/np.p) |
-| <img src="brand/family/aP-128.png" height="30" alt="aP"> | **AI** | inference | [lib/ap.p](lib/ap.p) |
-| <img src="brand/family/cP-128.png" height="30" alt="cP"> | **Compute** | numeric kernels | [lib/cp.p](lib/cp.p) |
-| <img src="brand/family/wP-128.png" height="30" alt="wP"> | **Web** | HTTP | [lib/wp.p](lib/wp.p) |
-| <img src="brand/family/uP-128.png" height="30" alt="uP"> | **User** | app lifecycle | [lib/up.p](lib/up.p) |
-| <img src="brand/family/gP-128.png" height="30" alt="gP"> | **General** | everyday apps | [std/](std) |
-
-Each language is explained, with examples, in [docs/FAMILY.md](docs/FAMILY.md).
-
-## Performance
-
-<img src="graphics/vs-c.png" alt="P-Type 1.0 against C on six kernels" width="100%">
-
-Measured by `tools/bench_c.py`: C, the previous release and the current one, run interleaved
-on one machine, best of 15, with every checksum compared. P-Type does **not** beat C yet. It ties
-on memory-bound work and is slowest on deep recursion. The record of what was tried, kept and
-rejected is in [docs/OPTIMISATION.md](docs/OPTIMISATION.md).
-
-<img src="graphics/tokens.png" alt="Source tokens for the six kernels, and compiler output after one mistake" width="100%">
+<p align="center">
+<a href="docs/LANGUAGE.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-P-dark.png"><img src="docs/look/family/tile-P-light.png" alt="P-Type Core" width="19%"></picture></a>
+<a href="docs/family/cP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-cP-dark.png"><img src="docs/look/family/tile-cP-light.png" alt="Compute P-Type" width="19%"></picture></a>
+<a href="docs/family/mP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-mP-dark.png"><img src="docs/look/family/tile-mP-light.png" alt="Media P-Type" width="19%"></picture></a>
+<a href="docs/family/sP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-sP-dark.png"><img src="docs/look/family/tile-sP-light.png" alt="System P-Type" width="19%"></picture></a>
+<a href="docs/family/qP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-qP-dark.png"><img src="docs/look/family/tile-qP-light.png" alt="Query P-Type" width="19%"></picture></a>
+</p>
+<p align="center">
+<a href="docs/family/uP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-uP-dark.png"><img src="docs/look/family/tile-uP-light.png" alt="User P-Type" width="19%"></picture></a>
+<a href="docs/family/tP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-tP-dark.png"><img src="docs/look/family/tile-tP-light.png" alt="Test P-Type" width="19%"></picture></a>
+<a href="docs/family/xP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-xP-dark.png"><img src="docs/look/family/tile-xP-light.png" alt="Shell P-Type" width="19%"></picture></a>
+<a href="docs/family/wP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-wP-dark.png"><img src="docs/look/family/tile-wP-light.png" alt="Web P-Type" width="19%"></picture></a>
+<a href="docs/family/nP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-nP-dark.png"><img src="docs/look/family/tile-nP-light.png" alt="Network P-Type" width="19%"></picture></a>
+</p>
+<p align="center">
+<a href="docs/family/gP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-gP-dark.png"><img src="docs/look/family/tile-gP-light.png" alt="General P-Type" width="19%"></picture></a>
+<a href="docs/family/aP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-aP-dark.png"><img src="docs/look/family/tile-aP-light.png" alt="AI P-Type" width="19%"></picture></a>
+<a href="docs/family/dP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-dP-dark.png"><img src="docs/look/family/tile-dP-light.png" alt="Design P-Type" width="19%"></picture></a>
+<a href="docs/family/oP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-oP-dark.png"><img src="docs/look/family/tile-oP-light.png" alt="Motion P-Type" width="19%"></picture></a>
+<a href="docs/FAMILY.md#planned-not-built"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/family/tile-planned-dark.png"><img src="docs/look/family/tile-planned-light.png" alt="Eight more languages, planned" width="19%"></picture></a>
+</p>
 
 ## Safety
 
-<img src="docs/img/security.gif" alt="A capability violation rejected at compile time, an out-of-bounds read trapping at run time" width="100%">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/charts/safety-dark.png"><img src="docs/look/charts/safety-light.png" alt="What nine languages do on an out-of-bounds read, endless recursion and a division by zero" width="100%"></picture>
 
-- **One trust gate.** The verifier checks types, bounds, scopes and capabilities, and runs again
-  when a binary loads.
-- **No undefined behaviour.** Out-of-bounds access, division by zero and stack exhaustion trap
-  cleanly. Arithmetic wraps.
-- **Capabilities, not ambient authority.** `!os`, `!hw` and `!thread` are declared, and a caller
-  must hold every capability of its callees.
-- **Typed hardware and tensors.** sP rejects a write to a read-only register at compile time; aP
-  traps on a mismatched matrix shape.
-- **Tested hard.** Fifteen suites, differential testing between the VM and the native back ends,
-  and a stress run with millions of hostile inputs. See [docs/SECURITY.md](docs/SECURITY.md).
-
-## Glass from the first frame
-
-<img src="docs/img/dp-effects.gif" alt="Aero glass, frost, blur, liquid glass and caustic light, rendered by P-Type" width="100%">
-
-dP, the design language, has blur, frost, Aero, liquid glass and caustic light as built-in
-materials. In a browser they map to CSS; natively they are drawn by [lib/fx.p](lib/fx.p), written
-in P-Type, on any framebuffer, including from a bare kernel with no operating system. See
-[docs/dP-effects.md](docs/dP-effects.md).
+- **One trust gate.** The verifier checks types, bounds, scopes and capabilities, and runs again when a binary loads.
+- **Nothing undefined.** Out-of-bounds access, division by zero and stack exhaustion trap. Arithmetic wraps.
+- **Capabilities.** `!os`, `!hw` and `!thread` are declared, and a caller must hold every capability of its callees.
+- **Typed hardware and tensors.** sP refuses a write to a read-only register at compile time; aP traps on a mismatched matrix shape.
+- **Tested hard.** 23 suites, differential tests between the VM and the native back ends, and a stress run with
+  millions of hostile inputs. See [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Self-hosting
 
 ```sh
 bin/pc < selfhost/pc.p > pc2       # the compiler, written in P-Type, compiling itself
-cmp bootstrap/pc-x86_64 pc2        # identical: the fixpoint
+cmp bootstrap/pc-x86_64 pc2        # identical
 bin/pc < examples/bare/hello_kernel.p > hello.bin
 qemu-system-x86_64 -kernel hello.bin
 ```
 
-[`selfhost/pc.p`](selfhost/) compiles core P-Type straight to x86-64 machine code: a Linux
-executable, or a multiboot kernel that builds its own page tables and enters long mode. The
-Python reference toolchain produces the same bytes, so each checks the other.
+[`selfhost/pc.p`](selfhost/) turns core P-Type straight into x86-64 machine code: a Linux program, or a kernel that
+builds its own page tables and enters long mode. It is 97 KB, and there is no C, assembler, linker or Python in its
+path. The Python reference toolchain produces the same compiler, byte for byte, so each checks the other.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/charts/progress-dark.png"><img src="docs/look/charts/progress-light.png" alt="The self-hosted compiler since 22 December, relative to C" width="100%"></picture>
+
+## Two compilers
+
+| | `bin/pc`, self-hosted | `bin/p`, reference |
+|---|---|---|
+| Written in | P-Type | Python |
+| Reads | core P-Type | everything: the compact form, structs, modules and every sister |
+| Targets | x86-64 Linux, bare metal, NeOS programs | x86-64, AArch64, RISC-V, portable |
+| Speed of its output | 1.49× the time of C | 1.52× the time of C |
+| Used for | NeOS | development, tests, other processors |
+
+`bin/p op FILE` turns the compact form into core P-Type, so `pc` can build it. That is how the P-Type results above were made.
 
 ## Toolchain
 
@@ -207,6 +197,7 @@ Python reference toolchain produces the same bytes, so each checks the other.
 | `bin/p x SCRIPT.xp` | run an xP script |
 | `bin/p dp FILE.dp -o page.html` | render a dP design |
 | `bin/p tune FILE FN SPEC` | evolve per-function compiler settings against measured time |
+| `bin/p studio` | see P-Type, change it and prove the change, in the browser |
 | `bin/p explain CODE` | explain an error code and its usual fixes |
 | `bin/pc` | the self-hosted compiler (core P-Type, x86-64) |
 
@@ -216,30 +207,28 @@ Python reference toolchain produces the same bytes, so each checks the other.
 |---|---|
 | [Language reference](docs/LANGUAGE.md) | the core form, compact P-Type and every construct |
 | [Guide](docs/GUIDE.md) | writing your first programs |
-| [The family](docs/FAMILY.md) | the thirteen sister languages |
+| [The family](docs/FAMILY.md) | a page for each of the thirteen sister languages |
 | [AI brief](docs/AI-PROMPT.md) | the one page a model needs |
 | [Standard library](docs/STDLIB.md) | `std/` |
 | [dP](docs/dP.md) and [effects](docs/dP-effects.md) | the design language |
 | [Self-hosting](selfhost/README.md) | the compiler written in P-Type |
 | [Security](docs/SECURITY.md) | the safety model and how it is tested |
-| [Optimisation](docs/OPTIMISATION.md) and [benchmarks](docs/BENCHMARKS.md) | performance, honestly |
+| [Benchmarks](docs/BENCHMARKS.md) and [optimisation](docs/OPTIMISATION.md) | every measurement, and what was tried |
+| [P-Type Studio](docs/STUDIO.md) | the map, the functions, the proof and the scoreboard |
 | [Errors](docs/ERRORS.md) | diagnostics and error codes |
-| [Brand](brand/BRAND.md) | the mark and the family colours |
+| [Brand](brand/BRAND.md) | the mark, the colours and the charts |
 
-## Status
+## Not yet
 
-**In 1.0:** everything above. **Not yet:**
-- The self-hosted compiler reads core P-Type only: no compact form, structs, modules or sister
-  syntax yet. The Python toolchain handles those.
-- Eight specialist extensions (hardware description, robotics, 3D, functional, embedded, physics,
-  crypto, logic) are planned, not built.
-- No GPU back end, heap allocator or raw pointers. No formal proof of the verifier.
+- The self-hosted compiler reads core P-Type only. The Python toolchain handles the rest.
+- Eight specialist extensions are planned, not built.
+- No GPU back end, heap allocator or raw pointers, and no formal proof of the verifier.
 - Not measured: how often a model writes correct P-Type the first time.
 
 ## Built for NeOS
 
-P-Type is the language of **NeOS**, an operating system written from the boot loader up in P-Type
-and its sister languages. Its needs set the roadmap: [docs/NEOS.md](docs/NEOS.md).
+P-Type is the language of **NeOS**, an operating system written from the boot loader up in P-Type and its sister
+languages. Its needs set the roadmap: [docs/NEOS.md](docs/NEOS.md).
 
 ## Licence
 

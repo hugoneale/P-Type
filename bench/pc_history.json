@@ -1,0 +1,43 @@
+{
+ "before": "965b03d",
+ "after": "5fcf88d",
+ "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+ "runs": 11,
+ "date": "2026-12-29",
+ "geomean": {
+  "before": 2.317,
+  "after": 1.46
+ },
+ "ms": {
+  "hash": {
+   "C": 294.8,
+   "before": 294.0,
+   "after": 297.4
+  },
+  "fib": {
+   "C": 53.4,
+   "before": 211.4,
+   "after": 136.3
+  },
+  "sieve": {
+   "C": 292.1,
+   "before": 510.9,
+   "after": 319.4
+  },
+  "sha": {
+   "C": 111.8,
+   "before": 460.2,
+   "after": 193.8
+  },
+  "qsort": {
+   "C": 149.7,
+   "before": 265.5,
+   "after": 211.2
+  },
+  "matmul": {
+   "C": 45.3,
+   "before": 139.2,
+   "after": 63.6
+  }
+ }
+}

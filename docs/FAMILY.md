@@ -1,204 +1,66 @@
 # The P-Type family
 
-<p align="center"><img src="img/family.png" alt="The thirteen sister languages of P-Type, each with its own spectral colour" width="100%"></p>
+P-Type is one language with thirteen sisters. Each sister is a front end for one kind of work, and all of them
+compile to the same verified P-Type binary. A test in tP, a driver in sP and a model in aP link together, run
+under the same verifier and the same capability rules, and need no glue code between them.
 
-P-Type is one language with thirteen sisters. Each sister is a front end for one kind of work, and
-all of them compile to the same verified P-Type binary. That means a test written in tP, a driver
-written in sP and an AI model written in aP all link together, run under the same verifier and
-the same capability rules, and need no glue code between them.
+<p align="center">
+<a href="LANGUAGE.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-P-dark.png"><img src="look/family/tile-P-light.png" alt="P-Type Core" width="19%"></picture></a>
+<a href="family/cP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-cP-dark.png"><img src="look/family/tile-cP-light.png" alt="Compute P-Type" width="19%"></picture></a>
+<a href="family/mP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-mP-dark.png"><img src="look/family/tile-mP-light.png" alt="Media P-Type" width="19%"></picture></a>
+<a href="family/sP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-sP-dark.png"><img src="look/family/tile-sP-light.png" alt="System P-Type" width="19%"></picture></a>
+<a href="family/qP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-qP-dark.png"><img src="look/family/tile-qP-light.png" alt="Query P-Type" width="19%"></picture></a>
+</p>
+<p align="center">
+<a href="family/uP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-uP-dark.png"><img src="look/family/tile-uP-light.png" alt="User P-Type" width="19%"></picture></a>
+<a href="family/tP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-tP-dark.png"><img src="look/family/tile-tP-light.png" alt="Test P-Type" width="19%"></picture></a>
+<a href="family/xP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-xP-dark.png"><img src="look/family/tile-xP-light.png" alt="Shell P-Type" width="19%"></picture></a>
+<a href="family/wP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-wP-dark.png"><img src="look/family/tile-wP-light.png" alt="Web P-Type" width="19%"></picture></a>
+<a href="family/nP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-nP-dark.png"><img src="look/family/tile-nP-light.png" alt="Network P-Type" width="19%"></picture></a>
+</p>
+<p align="center">
+<a href="family/gP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-gP-dark.png"><img src="look/family/tile-gP-light.png" alt="General P-Type" width="19%"></picture></a>
+<a href="family/aP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-aP-dark.png"><img src="look/family/tile-aP-light.png" alt="AI P-Type" width="19%"></picture></a>
+<a href="family/dP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-dP-dark.png"><img src="look/family/tile-dP-light.png" alt="Design P-Type" width="19%"></picture></a>
+<a href="family/oP.md"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-oP-dark.png"><img src="look/family/tile-oP-light.png" alt="Motion P-Type" width="19%"></picture></a>
+<a href="#planned-not-built"><picture><source media="(prefers-color-scheme: dark)" srcset="look/family/tile-planned-dark.png"><img src="look/family/tile-planned-light.png" alt="Eight more languages, planned" width="19%"></picture></a>
+</p>
 
-## The colour rule
-
-The caustic P splits light into a spectrum. Each sister language takes one colour from that
-spectrum, and **only its small prefix letter carries it**: the `a` in aP is violet, the `t` in tP
-is green, and the P is always the same glass P. The marks are drawn by
-[`brand/src/make_family.py`](../brand/src/make_family.py) from
-[`brand/family.json`](../brand/family.json), which is the single source for every name, colour and
-status on this page.
-
-| colour | hex | language |
-|---|---|---|
-| <img src="../brand/family/swatch-cP.png" width="14" alt=""> red | `#FF4D6D` | cP Compute |
-| <img src="../brand/family/swatch-mP.png" width="14" alt=""> orange | `#FF7A45` | mP Media |
-| <img src="../brand/family/swatch-sP.png" width="14" alt=""> amber | `#FFA62B` | sP System |
-| <img src="../brand/family/swatch-qP.png" width="14" alt=""> gold | `#FFD23F` | qP Query |
-| <img src="../brand/family/swatch-uP.png" width="14" alt=""> lime | `#C6F432` | uP User |
-| <img src="../brand/family/swatch-tP.png" width="14" alt=""> green | `#5DFF9B` | tP Test |
-| <img src="../brand/family/swatch-xP.png" width="14" alt=""> teal | `#2EF2C4` | xP Shell |
-| <img src="../brand/family/swatch-wP.png" width="14" alt=""> cyan | `#7FDCFF` | wP Web |
-| <img src="../brand/family/swatch-nP.png" width="14" alt=""> blue | `#4D9BFF` | nP Network |
-| <img src="../brand/family/swatch-gP.png" width="14" alt=""> indigo | `#6F6BFF` | gP General |
-| <img src="../brand/family/swatch-aP.png" width="14" alt=""> violet | `#A86BFF` | aP AI |
-| <img src="../brand/family/swatch-dP.png" width="14" alt=""> magenta | `#E86BFF` | dP Design |
-| <img src="../brand/family/swatch-oP.png" width="14" alt=""> rose | `#FF6BB5` | oP Motion |
-
-P-Type Core itself is ice white (`#EEF2FF`), the colour of the glass.
+| | language | for | kind |
+|---|---|---|---|
+| [cP](family/cP.md) | Compute | Numeric kernels, SIMD and parallel work | Library |
+| [mP](family/mP.md) | Media | Sound synthesis, mixing and media files | Library |
+| [sP](family/sP.md) | System | Kernels and drivers: typed device maps and registers | Syntax |
+| [qP](family/qP.md) | Query | Queries over structured data, compiled to one loop | Syntax |
+| [uP](family/uP.md) | User | App lifecycle and user-facing workflow | Library |
+| [tP](family/tP.md) | Test | Tests, fuzzing and benchmarks next to the code | Syntax |
+| [xP](family/xP.md) | Shell | Scripts and automation without the ceremony | Syntax |
+| [wP](family/wP.md) | Web | HTTP and the web: parse, respond, publish dP pages | Library |
+| [nP](family/nP.md) | Network | Packets, checksums and protocols | Library |
+| [gP](family/gP.md) | General | General-purpose apps on the standard library | Library |
+| [aP](family/aP.md) | AI | Inference with shape-checked fixed-point tensors | Library |
+| [dP](family/dP.md) | Design | Interfaces, glass, frost, Aero, liquid glass and light | Syntax and library |
+| [oP](family/oP.md) | Motion | Fluid animation: easing, springs and choreographies that retarget smoothly | Syntax and library |
 
 ## Two kinds of sister
 
-- **Language sisters** add syntax. The preprocessor turns it into plain P-Type before the
-  verifier sees it, so they cannot weaken any safety rule. These are tP, sP, qP, xP, dP and oP.
-- **Library sisters** are P-Type libraries with a fixed interface: mP, nP, aP, cP, wP, uP and
-  gP. Every one is written in core P-Type and builds with the self-hosted compiler, so each runs
-  in a kernel as easily as in an app.
+- **Syntax.** The preprocessor turns it into plain P-Type before the verifier sees it, so it cannot weaken a safety rule.
+- **Library.** Written in core P-Type and built by the self-hosted compiler, so it runs in a kernel as easily as in an app.
 
-Everything on this page is checked by `tests/test_family.py` (45 checks) and the tP tests in
+All of it is checked by `tests/test_family.py`, `tests/test_motion.py` and the tP tests in
 [`examples/family/lib_tests.p`](../examples/family/lib_tests.p).
 
----
+## The colour rule
 
-## <img src="../brand/family/tP-128.png" height="44" alt="tP"> Test P-Type
+The bowl of the P is a band of thirteen colours, one for each sister. In a sister's own mark the bowl and the small
+letter take her colour and the stem stays plain. Names, colours and status come from
+[`brand/family.json`](../brand/family.json), and the marks are drawn from it (see [the brand page](../brand/BRAND.md)).
 
-Tests, fuzz targets and benchmarks written next to the code they check.
+## Planned, not built
 
-```text
-test gcd_known
-  g = call gcd 48 18
-  expect eq g 6
-endtest
+<picture><source media="(prefers-color-scheme: dark)" srcset="look/family/planned-dark.png"><img src="look/family/planned-light.png" alt="Hardware, Robotics, Visual, Functional, Embedded, Physics, Crypto and Logic P-Type: planned, not built" width="100%"></picture>
 
-fuzz mix 2000          ; 2,000 inputs, VM and native code must agree on every one
-bench mix_1m           ; timed natively, best of 5
-  ...
-endbench
-```
-
-`bin/p test FILE [--bench]` runs every test twice, in the VM and as native code, each in its own
-process. A fuzz target is run with edge values and random values, and the VM and the native
-code must give the same answer or trap the same way. A trap counts as a failure. The exit code
-is 1 if anything failed, so it drops straight into CI. Example:
-[`examples/family/tp.p`](../examples/family/tp.p).
-
-## <img src="../brand/family/sP-128.png" height="44" alt="sP"> System P-Type
-
-Describe a device once, and the compiler checks every register access against the map.
-
-```text
-device COM1 port 0x3f8
-  reg DATA 0 1
-  reg LSR 5 1 ro
-end
-
-device TIMER mmio 0xfee00000 0x400
-  reg INITIAL 0x380 4
-  reg EOI 0xb0 4 wo
-end
-
-fn uart_put c:i64 !hw
-  loop
-    s = rd COM1.LSR
-    ...
-  wr COM1.DATA c
-```
-
-The compiler refuses a register that is misaligned, runs past the device, or overlaps another;
-a write to a read-only register; a read of a write-only one; and an unknown device or register.
-Accesses lower to `mmio` loads and stores or to port I/O, so they still need `!hw`. Example:
-[`examples/family/sp.p`](../examples/family/sp.p).
-
-## <img src="../brand/family/xP-128.png" height="44" alt="xP"> Shell P-Type
-
-Scripts without ceremony. Top-level statements run in order, `say` prints text and `print`
-prints a number. Declarations work as usual.
-
-```text
-say "first ten Fibonacci numbers:"
-for i 0 10
-  f = call fib i
-  print f
-end
-```
-
-`bin/p x script.xp` wraps the statements in a `main` with `!os`, compiles them natively and
-runs them. Example: [`examples/family/xp.xp`](../examples/family/xp.xp).
-
-## <img src="../brand/family/qP-128.png" height="44" alt="qP"> Query P-Type
-
-Queries over arrays of structs, each compiled to one bounds-checked loop.
-
-```text
-x = query sum t App.ram_mb where App.cpu ge 50 and App.flags eq 1
-x = query count t App where App.ram_mb gt 500
-x = query first t App where App.cpu lt 5      ; index, or -1
-```
-
-Aggregates are `count`, `sum`, `min`, `max` and `first`. The test in
-[`examples/family/qp.p`](../examples/family/qp.p) checks every query against a hand-written loop.
-
-## <img src="../brand/family/dP-128.png" height="44" alt="dP"> Design P-Type
-
-Interfaces, glass, frost, Aero, liquid glass and caustic light. dP pages compile to HTML and CSS
-(`bin/p dp`), and the same materials are drawn natively by [`lib/fx.p`](../lib/fx.p), the renderer
-written in P-Type, from the first frame of boot. See [dP.md](dP.md) and
-[dP-effects.md](dP-effects.md).
-
-## <img src="../brand/family/mP-128.png" height="44" alt="mP"> Media P-Type
-
-Sound synthesis in integer arithmetic, so it runs before the FPU is set up.
-[`lib/mp.p`](../lib/mp.p) has a sine table, voices with an attack and an exponential decay, a
-saturating mix, a feedback echo and a WAV writer.
-
-<img src="img/mp-chime.png" alt="Waveform of the NeOS boot chime" width="100%">
-
-[`examples/family/chime.p`](../examples/family/chime.p) builds the NeOS boot chime: a rising
-major ninth with shimmer partials and an echo tail. Listen:
-[neos-boot-chime.wav](img/neos-boot-chime.wav). The two compilers produce the same file, byte for
-byte.
-
-## <img src="../brand/family/nP-128.png" height="44" alt="nP"> Network P-Type
-
-Packets at the byte level, with no allocation. [`lib/np.p`](../lib/np.p) has big-endian fields,
-the internet checksum (RFC 1071), CRC-32, IPv4 header building and checking, and UDP with the
-pseudo-header checksum. A short or corrupted packet is dropped; nothing reads past the buffer.
-The test checks the output against Python's `zlib.crc32` and an independent checksum.
-
-## <img src="../brand/family/aP-128.png" height="44" alt="aP"> AI P-Type
-
-Inference with fixed-point tensors (Q16.16) whose shapes are checked on every operation.
-[`lib/ap.p`](../lib/ap.p) has `ap_matmul`, `ap_bias`, `ap_relu` and `ap_argmax`. A matrix
-multiply with mismatched shapes traps, in the VM and natively, instead of reading the wrong
-memory. [`examples/family/xor.p`](../examples/family/xor.p) is a two-layer network that computes
-XOR exactly.
-
-## <img src="../brand/family/cP-128.png" height="44" alt="cP"> Compute P-Type
-
-Dense numeric kernels: dot product, axpy, prefix sum, element-wise add and a three-tap stencil,
-in [`lib/cp.p`](../lib/cp.p). For more speed, the Python back ends offer the bulk SIMD forms
-(`vadd32` and friends) and threads (`spawn`/`join`, see [`examples/p7.p`](../examples/p7.p)).
-
-## <img src="../brand/family/wP-128.png" height="44" alt="wP"> Web P-Type
-
-HTTP/1.1 with no allocation: [`lib/wp.p`](../lib/wp.p) parses a request line and headers in place
-and returns offsets into the buffer, so nothing is copied. It reports a complete request, a need
-for more bytes, or a malformed request (answer 400). `wp_status` writes the response head.
-Pages come from dP.
-
-## <img src="../brand/family/uP-128.png" height="44" alt="uP"> User P-Type
-
-The life of a NeOS app as a checked state machine: NEW, READY, RUNNING, PAUSED, STOPPED.
-[`lib/up.p`](../lib/up.p) traps on a transition the lifecycle does not allow, so a bad move shows
-up as a crash in testing instead of a half-started app in front of the user. It also counts
-launches.
-
-**uW, the widget logic of uP** ([`lib/uw.p`](../lib/uw.p)): everything an app window needs that is not
-pixels. Apps register hit regions while they draw (`uw_hit_add`) and a click asks which one is on top
-(`uw_hit_at`); a bounds-checked line editor (`uw_edit`); list selection and scroll (`uw_list_key`,
-`uw_scroll_to`); decimal and fixed-point number text (`uw_utoa`, `uw_itoa`, `uw_qtoa`, `uw_atoi`); and
-byte-string helpers (`uw_eq`, `uw_copy`, `uw_find`). NeOS builds its apps on it
-([`docs/APPS.md`](https://github.com/hugoneale/NeOS/blob/main/docs/APPS.md) there).
-
-## <img src="../brand/family/gP-128.png" height="44" alt="gP"> General P-Type
-
-General-purpose apps on the standard library in [`std/`](../std): strings, vectors, hash maps,
-sorting, arenas, ring buffers and maths. See [STDLIB.md](STDLIB.md).
-
----
-
-## Specialist extensions (planned)
-
-hP Hardware, rP Robotics, vP Visual (3D), fP Functional, eP Embedded, pP Physics, kP Crypto and
-lP Logic are specified but **not built yet**. They will be optional modules, never part of a
-standard install. In the family sheet they are shown in grey until they exist.
+They will be optional modules, never part of a standard install.
 
 ## How this relates to the PLS 1.0 draft
 
@@ -216,27 +78,3 @@ page. Where the repository differs, it is on purpose:
 - **Compatibility levels.** PLS-Core maps to what the verifier enforces now (types, bounds,
   capabilities, defined behaviour). PLS-Extended maps to `!hw`, `!thread` and `!os`.
   PLS-Specialist (tensor shapes, register maps) is enforced by aP and sP as described above.
-
-## <img src="../brand/family/oP-128.png" height="44" alt="oP"> Motion P-Type
-
-Fluid animation: easing curves, springs and choreographies, all integer maths so they run in a kernel.
-
-```text
-use motion
-spring snappy stiffness 220 damping 26
-anim open_window y0
-  track win_y from y0 to 0 spring snappy
-  track win_a from 0 to 255 ease out_cubic 220
-endanim
-play open_window now 80
-```
-
-A track with no `from` starts from where the value is now, and a spring keeps its velocity when it is retargeted, so a
-change of mind turns round smoothly. Time is passed in (`tick now`), so animations are deterministic and testable. Full
-reference: [`MOTION.md`](MOTION.md). Example: [`examples/family/op.p`](../examples/family/op.p).
-
----
-
-## aP-LM and aP-RX (integer models in P-Type)
-
-See [AP-LM.md](AP-LM.md): `lib/lm.p` runs a Qwen2-architecture language model with 4-bit weights, `lib/rx.p` runs the NeOS Reflex Engine's JEPA-style model, both integer-only so the self-hosted compiler builds them.

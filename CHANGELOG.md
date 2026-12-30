@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- **A new look on GitHub.** A flat mark whose bowl holds the thirteen family colours, a header and a page for each sister language
+  (`docs/family/`), and nine charts, all in light and dark. `brand/src/look/` draws every picture from `brand/family.json` and the
+  measured files, so no number in a chart is typed by hand. See `brand/BRAND.md`.
+
+- **Benchmarks against eight languages.** Go, JavaScript and Python join C, C++, Rust, Java and C#. Both compilers are measured and
+  labelled: `pc` (self-hosted) and `p build` (reference). New measures: memory without the harness's own share, start-up, program size
+  and a division by zero. Results in `bench/results.json`, `bench/tokens.json`, `bench/pc_history.json`.
+
+- **Correction: tokens.** This file and the README said the compact form is a third fewer tokens than C. That counted every name, number
+  and symbol as one token. With a model tokenizer (o200k_base) and each language's usual formatter it is 16 % fewer than C; Python and Go
+  are shorter still. The compiler's default error messages have also grown since they were last measured: `--report min` is the short form.
+
+- **A `target user` program may have 128 MiB of statics** (was 16). NeOS moves its apps out of the kernel (roadmap 3.3), and the Image
+  Viewer, which works a photo out in its own process, needs 80 MiB. One number in `selfhost/pc.p`; the seed is rebuilt and the fixpoint
+  holds. A program with more is still refused with error 94 (`tests/test_kernel_smp.py`).
+
+- **`pc` turns the last self call into a loop** when its result is only added to something (also `mul`, `xor`, `or`, `and`), as the reference
+  compiler already did. Recursion is 40 % faster: fib(38) takes 200 ms instead of 331. A recursion of this shape that used to run out of stack
+  and trap now runs to its end; one with no other `ret`, which can never end, still traps (the NeOS kernel tests its stack check that way). The seed is rebuilt and the fixpoint holds. The first change made and proved with the Studio
+  (`studio/changes/0001-*.json`), with its own test, `tests/test_pc_accum.py`.
+
+- **P-Type Studio: see P-Type, change it and prove the change.** `p studio` opens five screens in the browser: a map of every part of both
+  compilers, any function from source to machine code, the changes in progress, the speed of every version against C, and everything that was
+  tried before. Agents use the same facts as JSON. `p studio prove` runs every check in one go on a private copy: protected parts, all test
+  suites, the self-hosted compiler rebuilding itself, compiled programs compared byte for byte, broken and random programs, and speed.
+  `p studio change` keeps the record of a change beside its code. The Studio never merges. See `docs/STUDIO.md` and `tests/test_studio.py`.
+  A test file that `tests/run_all.sh` does not name now runs too.
 - **`pc`: `map N` writes a map of the functions.** A top-level line `map 3` makes the self-hosted compiler write one line for each
   function, address then name, to file descriptor 3 (`pc < in.p > out.bin 3> out.map`). The compiled program is byte for byte the same
   with and without the line, and with nothing open at that descriptor no map is written. For NeOS (roadmap 5.3): the addresses of a

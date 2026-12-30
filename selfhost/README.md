@@ -12,7 +12,7 @@ selfhost/bootstrap.sh      # rebuild the compiler from its own source and check 
 
 ## Trust chain
 
-1. `bootstrap/pc-x86_64` (94 KB) is the seed. It is `pc.p` compiled by itself.
+1. `bootstrap/pc-x86_64` (96 KB) is the seed. It is `pc.p` compiled by itself.
 2. `pc-x86_64 < pc.p` gives back the same bytes, so the seed and the source agree
    (stage1 == stage2 == stage3).
 3. The seed is not an unexplained blob: the Python reference toolchain can run `pc.p` itself
@@ -110,7 +110,7 @@ its own copy and its own line. Anything but a single number from 3 to 9 after `m
 - No floats, narrow types, threads, function pointers, vectors, regions or dP.
 - x86-64 only (Linux programs or bare kernels). The AArch64 and RISC-V backends are still Python.
 - Variables live in registers and loops are tight (see `docs/OPTIMISATION.md`), short functions are
-  compiled in place, but nothing is vectorised (fib(35): 0.09 s, 0.19 s before the register allocator).
+  compiled in place, but nothing is vectorised (fib(38): 0.20 s, C 0.07 s).
 - Error messages are numbers plus a line, to keep the compiler small.
 
 The plan to close these gaps is to port `ppre`, `popt` and the backends to P-Type one at a

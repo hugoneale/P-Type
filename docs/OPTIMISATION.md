@@ -25,7 +25,7 @@ numbers face the same machine load. Run-to-run noise on this shared machine is a
 
 `tools/bench_c.py` now builds C, the previous release (0.9, main at `97a134d`) and the current
 compiler, and runs them interleaved, best of 15, with every checksum compared. Result
-(`bench/c_gap.json`, chart `graphics/vs-c.png`): **the geometric-mean gap to C went from 1.44x to
+(`bench/c_gap.json`, today's charts are in [BENCHMARKS.md](BENCHMARKS.md)): **the geometric-mean gap to C went from 1.44x to
 1.39x on this machine.** hash ties C; quicksort 1.11x; sieve 1.12x; matmul 1.40x; SHA-256 1.81x;
 fib 2.30x (was 2.70x).
 
@@ -131,6 +131,10 @@ reads the program once and writes machine code as it goes, with a short first lo
 - **Registers.** Each name is needed from its first line to its last (or to the end of a loop that uses it), and names that are
   not needed at the same time share a register. The heaviest get `rbx` and `r12`-`r15`. A function that calls nothing also has `rsi`, `rdi` and `r8`-`r11`,
   which cost no save and restore. The rest stay in stack slots.
+- **A last self call** whose result is only added to something (`x = call f ..`, `r = add y x`, `ret r`; also `mul`, `xor`, `or`, `and`)
+  is a jump back to the start, with what was added kept in a running value. fib(38): 331 to 200 ms, and it needs a stack only for the
+  other call. A function whose only `ret` is that last one never ends, so it stays a call and still runs into the stack check.
+  `tests/test_pc_accum.py` compares 400 random functions of that shape, and near misses of it, with the reference machine.
 - **Constants.** A name that only ever holds one number, or one static buf, is that number: no register, no memory, and
   the bounds check of a static buf compares with a constant. A check with a constant index is decided while compiling.
 - **Loops** test their condition again at the bottom, so a round has one jump.

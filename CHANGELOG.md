@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Bare-metal images up to 15 MiB of code, and 16 MiB of source.** The `target bare` layout of `pc` moved the boot tables, the stack
+  and the statics from 6 MiB to 16 MiB (`0x1000000`, first static at `0x1048000`), so code may fill `0x100000`-`0xffffff`; NeOS was
+  40 KB short of the old 5 MiB. `pc` now reads 16 MiB of source (it was 8), and says error 94 as soon as the code outgrows its room
+  instead of at the end. An image says where its statics begin: its entry code starts with `cli` and a store to that place + 8, which
+  is what NeOS reads (kernel/vm.p, tools/mkiso_image.py), so NeOS builds with this compiler and the one before. A machine needs
+  10 MiB more memory for the same image.
+
 - **A new look on GitHub.** A flat mark whose bowl holds the thirteen family colours, a header and a page for each sister language
   (`docs/family/`), and nine charts, all in light and dark. `brand/src/look/` draws every picture from `brand/family.json` and the
   measured files, so no number in a chart is typed by hand. See `brand/BRAND.md`.

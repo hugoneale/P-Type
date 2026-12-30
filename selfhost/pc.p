@@ -196,9 +196,9 @@ const VNCALL 57
 ; loops only one of INLMIN statements, where a copy is about as long as a call
 const INLMAX 24
 const INLMIN 8
-; capacities: 8 MiB of source, 8 MiB of code, 8000 functions, 16000 constants, 2000 statics, 64000 call sites
-static SRC 8388608
-static OUT 8388608
+; capacities: 16 MiB of source, 16 MiB of code (a bare image may fill 15 of them), 8000 functions, 16000 constants, 2000 statics, 64000 call sites
+static SRC 16777216
+static OUT 16777216
 static V 1024
 static TOK 256
 static FNT 786432
@@ -3304,6 +3304,11 @@ fn endfn_ !os
   if ne nb 0
     call die 34
   end
+  ; the code so far must leave room in OUT for one more function, whatever the target allows in the end
+  n = call vget VCODE
+  if ugt n 0xf00000
+    call die 94
+  end
   fi = call vget VCURFN
   rt = call fget fi 5
   la = call vget VLAST
@@ -5459,7 +5464,7 @@ fn readall !os
   s = static SRC
   p = 0
   loop
-    room = sub 8388608 p
+    room = sub 16777216 p
     if eq room 0
       call die 80
     end
@@ -5551,9 +5556,10 @@ fn target1 !os
   end
   call vset VBARE 1
   call vset VCBASE 0x100000
-  ; bare image layout: code from 1 MiB (up to 5 MiB of it), then the boot tables, a 256 KiB stack and the statics from 6 MiB
-  call vset VDBASE 0x600000
-  call vset VDATA 0x648000
+  ; bare image layout: code from 1 MiB (up to 15 MiB of it), then the boot tables, a 256 KiB stack and the statics from 16 MiB.
+  ; What is loaded can find the place by itself: the first instruction after cli stores to DBASE + 8 (startbare)
+  call vset VDBASE 0x1000000
+  call vset VDATA 0x1048000
 endfn
 
 fn pass1 !os
@@ -5863,7 +5869,7 @@ endfn
 ; multiboot (a.out kludge) header: the loader copies the file to CBASE, zeroes up to the end of the statics, jumps to CBASE+32
 fn mbhdr !os
   n = call vget VCODE
-  if ugt n 0x4ff000
+  if ugt n 0xeff000
     call die 94
   end
   cb = call vget VCBASE

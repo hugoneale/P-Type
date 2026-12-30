@@ -25,7 +25,7 @@ numbers face the same machine load. Run-to-run noise on this shared machine is a
 
 `tools/bench_c.py` now builds C, the previous release (0.9, main at `97a134d`) and the current
 compiler, and runs them interleaved, best of 15, with every checksum compared. Result
-(`bench/c_gap.json`, chart `graphics/vs-c.png`): **the geometric-mean gap to C went from 1.44x to
+(`bench/c_gap.json`, today's charts are in [BENCHMARKS.md](BENCHMARKS.md)): **the geometric-mean gap to C went from 1.44x to
 1.39x on this machine.** hash ties C; quicksort 1.11x; sieve 1.12x; matmul 1.40x; SHA-256 1.81x;
 fib 2.30x (was 2.70x).
 

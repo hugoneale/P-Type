@@ -37,5 +37,6 @@ int main(int argc,char**argv){
   else if(!strcmp(w,"qsort")){size_t n=2000000;uint64_t*a=malloc(n*8);fill64(a,n);double t=now();qs(a,0,n-1);double ms=now()-t;uint64_t r=a[0]+a[n/4]*3+a[n/2]*5+a[n-1]*7;for(size_t i=1;i<n;i++)if(a[i-1]>a[i])r^=1;printf("RESULT %llu %.1f\n",(unsigned long long)r,ms);}
   else if(!strcmp(w,"matmul")){int64_t n=384;uint64_t*m=calloc(3*n*n,8);fill64(m,2*n*n);double t=now();matmul(m,n);double ms=now()-t;uint64_t s=0;for(int64_t i=0;i<n*n;i++)s+=m[2*n*n+i];printf("RESULT %llu %.1f\n",(unsigned long long)s,ms);}
   else if(!strcmp(w,"oob")){uint8_t*b=malloc(16);fill(b,16);size_t i=strtoul(argv[2],0,10);printf("READ %u\n",get(b,i));}
+  else if(!strcmp(w,"div")){int z=atoi(argv[2]);printf("DIV %d\n",7/z);}
   else if(!strcmp(w,"rec")){printf("REC %lld\n",(long long)rec(0));}
   return 0;}

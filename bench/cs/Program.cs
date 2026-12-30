@@ -31,6 +31,7 @@ static class P {
     else if(w=="qsort"){int n=2000000;var arr=new ulong[n];Fill64(arr,n);sw.Start();Qs(arr,0,n-1);double ms=sw.Elapsed.TotalMilliseconds;ulong r=unchecked(arr[0]+arr[n/4]*3+arr[n/2]*5+arr[n-1]*7);for(int i=1;i<n;i++)if(arr[i-1]>arr[i])r^=1;Console.WriteLine($"RESULT {r} {ms:F1}");}
     else if(w=="matmul"){int n=384;var m=new ulong[3*n*n];Fill64(m,2*n*n);sw.Start();Matmul(m,n);double ms=sw.Elapsed.TotalMilliseconds;ulong s=0;unchecked{for(int i=0;i<n*n;i++)s+=m[2*n*n+i];}Console.WriteLine($"RESULT {s} {ms:F1}");}
     else if(w=="oob"){var b=new byte[16];Fill(b);int i=int.Parse(a[1]);Console.WriteLine($"READ {b[i]}");}
+    else if(w=="div"){Console.WriteLine($"DIV {7/int.Parse(a[1])}");}
     else if(w=="rec"){Console.WriteLine($"REC {Rec(0)}");}
   }
 }

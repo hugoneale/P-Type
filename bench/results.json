@@ -1,0 +1,356 @@
+{
+ "meta": {
+  "date": "2026-12-29",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "cores": 4,
+  "kernel": "6.18.44-fc-v5796",
+  "rounds": 15,
+  "python_rounds": 2,
+  "commit": "5fcf88d",
+  "checksums": {
+   "hash": "11893218429051399109",
+   "fib": "39088169",
+   "sieve": "3001134",
+   "sha": "1521459738334036530",
+   "qsort": "44012835764",
+   "matmul": "3384661188833379142"
+  },
+  "versions": {
+   "C": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0 -O2",
+   "C++": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0 -O2",
+   "Rust": "rustc 1.100.1 (20ddd0171 2026-11-25) -O",
+   "Go": "go version go1.27.5 linux/amd64",
+   "Java": "openjdk 21.0.13.1 2026-11-17",
+   "C#": ".NET 8.0.134 Release",
+   "JavaScript": "Node v22.24.0",
+   "Python": "Python 3.13.18",
+   "P-Type": "1.1.0"
+  }
+ },
+ "results": {
+  "C": {
+   "hash": {
+    "ms": 293.2,
+    "mb": 65.59
+   },
+   "fib": {
+    "ms": 53.2,
+    "mb": 1.7
+   },
+   "sieve": {
+    "ms": 269.4,
+    "mb": 49.34
+   },
+   "sha": {
+    "ms": 111.5,
+    "mb": 33.59
+   },
+   "qsort": {
+    "ms": 149.3,
+    "mb": 16.85
+   },
+   "matmul": {
+    "ms": 45.6,
+    "mb": 4.96
+   },
+   "startup_ms": 0.93,
+   "idle_mb": 1.28,
+   "oob_near": "exit 0, printed READ 0",
+   "oob_far": "SIGSEGV",
+   "recursion": "SIGSEGV",
+   "div_zero": "SIGFPE",
+   "bytes": 18568,
+   "bytes_static": 710672
+  },
+  "C++": {
+   "hash": {
+    "ms": 294.3,
+    "mb": 67.28
+   },
+   "fib": {
+    "ms": 52.5,
+    "mb": 3.68
+   },
+   "sieve": {
+    "ms": 278.0,
+    "mb": 51.03
+   },
+   "sha": {
+    "ms": 114.8,
+    "mb": 35.27
+   },
+   "qsort": {
+    "ms": 154.6,
+    "mb": 18.52
+   },
+   "matmul": {
+    "ms": 45.0,
+    "mb": 8.92
+   },
+   "startup_ms": 1.58,
+   "idle_mb": 3.38,
+   "oob_near": "exit 0, printed READ 0",
+   "oob_far": "SIGSEGV",
+   "recursion": "SIGSEGV",
+   "div_zero": "SIGFPE",
+   "bytes": 18664
+  },
+  "Rust": {
+   "hash": {
+    "ms": 293.0,
+    "mb": 66.1
+   },
+   "fib": {
+    "ms": 89.2,
+    "mb": 2.09
+   },
+   "sieve": {
+    "ms": 283.6,
+    "mb": 49.68
+   },
+   "sha": {
+    "ms": 111.0,
+    "mb": 34.15
+   },
+   "qsort": {
+    "ms": 156.8,
+    "mb": 17.39
+   },
+   "matmul": {
+    "ms": 49.1,
+    "mb": 5.42
+   },
+   "startup_ms": 1.15,
+   "idle_mb": 2.03,
+   "oob_near": "exit 101: thread 'main' (20239) panicked at bench/rust/bench.rs:63:120:",
+   "oob_far": "exit 101: thread 'main' (20241) panicked at bench/rust/bench.rs:63:120:",
+   "recursion": "SIGABRT: thread 'main' (20243) has overflowed its stack",
+   "div_zero": "exit 101: thread 'main' (20245) panicked at bench/rust/bench.rs:64:75:",
+   "bytes": 377480
+  },
+  "Go": {
+   "hash": {
+    "ms": 294.7,
+    "mb": 66.2
+   },
+   "fib": {
+    "ms": 152.0,
+    "mb": 1.93
+   },
+   "sieve": {
+    "ms": 314.1,
+    "mb": 49.93
+   },
+   "sha": {
+    "ms": 125.3,
+    "mb": 34.19
+   },
+   "qsort": {
+    "ms": 156.6,
+    "mb": 17.46
+   },
+   "matmul": {
+    "ms": 57.9,
+    "mb": 5.3
+   },
+   "startup_ms": 1.44,
+   "idle_mb": 1.92,
+   "oob_near": "exit 2: panic: runtime error: index out of range [40] with length 16",
+   "oob_far": "exit 2: panic: runtime error: index out of range [300000000] with length 16",
+   "recursion": "exit 2: runtime: goroutine stack exceeds 1000000000-byte limit",
+   "div_zero": "exit 2: panic: runtime error: integer divide by zero",
+   "bytes": 1540256
+  },
+  "Java": {
+   "hash": {
+    "ms": 299.5,
+    "mb": 105.72
+   },
+   "fib": {
+    "ms": 124.3,
+    "mb": 42.21
+   },
+   "sieve": {
+    "ms": 279.7,
+    "mb": 90.24
+   },
+   "sha": {
+    "ms": 184.7,
+    "mb": 77.08
+   },
+   "qsort": {
+    "ms": 185.9,
+    "mb": 59.1
+   },
+   "matmul": {
+    "ms": 64.7,
+    "mb": 45.58
+   },
+   "startup_ms": 37.59,
+   "idle_mb": 38.56,
+   "oob_near": "exit 1: Exception in thread \"main\" java.lang.ArrayIndexOutOfBoundsException: Index 40 out of bounds for length 16",
+   "oob_far": "exit 1: Exception in thread \"main\" java.lang.ArrayIndexOutOfBoundsException: Index 300000000 out of bounds for length ",
+   "recursion": "exit 1: Exception in thread \"main\" java.lang.StackOverflowError",
+   "div_zero": "exit 1: Exception in thread \"main\" java.lang.ArithmeticException: / by zero",
+   "bytes": 5308
+  },
+  "C#": {
+   "hash": {
+    "ms": 297.4,
+    "mb": 87.57
+   },
+   "fib": {
+    "ms": 176.7,
+    "mb": 23.21
+   },
+   "sieve": {
+    "ms": 320.5,
+    "mb": 71.31
+   },
+   "sha": {
+    "ms": 138.8,
+    "mb": 55.62
+   },
+   "qsort": {
+    "ms": 237.7,
+    "mb": 39.46
+   },
+   "matmul": {
+    "ms": 64.2,
+    "mb": 27.64
+   },
+   "startup_ms": 21.66,
+   "idle_mb": 21.33,
+   "oob_near": "SIGABRT: Unhandled exception. System.IndexOutOfRangeException: Index was outside the bounds of the array.",
+   "oob_far": "SIGABRT: Unhandled exception. System.IndexOutOfRangeException: Index was outside the bounds of the array.",
+   "recursion": "SIGABRT: Stack overflow.",
+   "div_zero": "SIGABRT: Unhandled exception. System.DivideByZeroException: Attempted to divide by zero.",
+   "bytes": 8704
+  },
+  "JavaScript": {
+   "hash": {
+    "ms": 1508.2,
+    "mb": 106.08
+   },
+   "fib": {
+    "ms": 297.9,
+    "mb": 39.37
+   },
+   "sieve": {
+    "ms": 349.9,
+    "mb": 87.65
+   },
+   "sha": {
+    "ms": 456.8,
+    "mb": 75.57
+   },
+   "qsort": {
+    "ms": 245.5,
+    "mb": 49.79
+   },
+   "matmul": {
+    "ms": 179.9,
+    "mb": 45.24
+   },
+   "startup_ms": 20.4,
+   "idle_mb": 34.16,
+   "oob_near": "exit 0, printed READ undefined",
+   "oob_far": "exit 0, printed READ undefined",
+   "recursion": "exit 1: /tmp/sb/bench.js:142",
+   "div_zero": "exit 0, printed DIV Infinity",
+   "bytes": 5808
+  },
+  "Python": {
+   "hash": {
+    "ms": 17040.6,
+    "mb": 75.92
+   },
+   "fib": {
+    "ms": 3254.3,
+    "mb": 12.25
+   },
+   "sieve": {
+    "ms": 4361.6,
+    "mb": 59.7
+   },
+   "sha": {
+    "ms": 56711.8,
+    "mb": 44.02
+   },
+   "qsort": {
+    "ms": 3175.2,
+    "mb": 27.32
+   },
+   "matmul": {
+    "ms": 8205.9,
+    "mb": 16.46
+   },
+   "startup_ms": 13.97,
+   "idle_mb": 12.0,
+   "oob_near": "exit 1: Traceback (most recent call last):",
+   "oob_far": "exit 1: Traceback (most recent call last):",
+   "recursion": "exit 1: Traceback (most recent call last):",
+   "div_zero": "exit 1: Traceback (most recent call last):",
+   "bytes": 4793
+  },
+  "P-Type": {
+   "hash": {
+    "ms": 293.5,
+    "mb": 64.01
+   },
+   "fib": {
+    "ms": 134.6,
+    "mb": 0.48
+   },
+   "sieve": {
+    "ms": 337.6,
+    "mb": 47.62
+   },
+   "sha": {
+    "ms": 195.6,
+    "mb": 32.0
+   },
+   "qsort": {
+    "ms": 212.3,
+    "mb": 15.25
+   },
+   "matmul": {
+    "ms": 63.6,
+    "mb": 3.38
+   },
+   "startup_ms": 0.21,
+   "idle_mb": 0.48,
+   "oob_near": "SIGILL",
+   "oob_far": "SIGILL",
+   "recursion": "SIGILL",
+   "div_zero": "SIGILL",
+   "bytes": 8952
+  },
+  "P-Type (p build)": {
+   "hash": {
+    "ms": 292.2,
+    "mb": 65.76
+   },
+   "fib": {
+    "ms": 170.2,
+    "mb": 1.64
+   },
+   "sieve": {
+    "ms": 328.0,
+    "mb": 49.39
+   },
+   "sha": {
+    "ms": 206.8,
+    "mb": 33.76
+   },
+   "qsort": {
+    "ms": 167.4,
+    "mb": 17.01
+   },
+   "matmul": {
+    "ms": 70.4,
+    "mb": 5.14
+   }
+  }
+ }
+}

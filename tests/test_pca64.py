@@ -91,9 +91,9 @@ fn exc_handler frame:i64 kind:i64 -> i64 !hw
   ; a trap: say so, and go on with the next case
   call putc 116
   call putc 10
-  f = phys frame 288
+  f = phys frame 304
   a = fnaddr rounds
-  st64 f 31 a
+  st64 f 16 a
   ret frame
 endfn
 fn main -> i64 !hw

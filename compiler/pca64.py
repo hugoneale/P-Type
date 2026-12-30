@@ -12,21 +12,36 @@ compiler reads exactly what `pc` reads and writes AArch64, so one source builds 
                 Image header, boot stub, exception vectors, code. Statics follow the code and are zeroed by the stub.
   target user   a flat NeOS user image, the same header as pc writes with the machine marked in the version word:
                 NUSR, version 1 | 0xA64 << 16, code bytes, data bytes, code base, data base; entry = code base + 32.
-                `syscall n a..` is `svc #0` with the number in x8 and the arguments in x0-x5; main's result is the exit code.
+                `syscall n a..` is `svc #0x80` with the number in x14 and the arguments in x8 x9 x12 x5 x7 x6, the
+                result in x14; main's result is the exit code.
 
 Same rules as pc: every load, store and slice is bounds-checked, division by zero traps, a function may only call
 functions whose capabilities it holds, hardware forms need !hw. A violation at run time is `brk #1`.
 
 Hardware forms. Shared with pc: mmio, phys, addr, fnaddr, dataend, cli, sti, hlt, pause, fence, rdtsc (the virtual
-counter), aload astore aadd axchg acas (exclusive load and store pairs, so any ARMv8 core runs them).
+counter), aload astore aadd axchg acas (exclusive load and store pairs, so any ARMv8 core runs them), `int N` (svc #N).
+Port I/O (inb inw inl outb outw outl) has no instruction here: it becomes a call of the program's own
+`fn port_in port:i64 size:i64 -> i64 !hw` and `fn port_out port:i64 v:i64 size:i64 !hw`, which decide what a port is on
+this machine (a PCI I/O window, a debug port, or nothing: read all ones, write lost).
+`rdtsc` is the virtual counter, or a call of `fn tsc_now -> i64 !hw` when the program has one: code written for a
+processor clock of about a GHz can then be given nanoseconds, whatever the counter's own rate is.
 AArch64 only: `x = mrs REG`, `msr REG v`, `isb dsb tlbi iciall wfe sev svc`, `tlbiva a`, `dcflush a`, `x = codeend`,
 `x = bootarg`, `x = semihost op arg`, `x = hvc a b c d`, `x = smc a b c d`, `x = cpuentry` (address a second processor
-starts at: it takes its stack from x0 and calls `fn ap_main`).
-The x86 forms (port I/O, control registers, MSRs, descriptor tables, isr/esr functions, int N) are refused by name.
+starts at: x0 is the top of its exception stack, the word there the stack it runs on; it calls `fn ap_main`).
+The other x86 forms (control registers, MSRs, cpuid, descriptor tables, isr/esr functions) are refused by name.
 
-Exceptions (target bare): `fn exc_handler frame:i64 kind:i64 -> i64 !hw` gets the address of 36 saved words
-(x0-x30, ELR, SPSR, ESR, FAR, SP_EL0) and the vector number (4 synchronous, 5 interrupt from the kernel; 8 and 9 from a
-program). The frame address it returns is the one resumed, so returning another thread's frame switches threads.
+Stacks (target bare): the program runs at EL1 on SP_EL0 (EL1t); every exception arrives on SP_EL1, a stack of its own
+that follows the boot stack (64 KiB). So an exception caused by a bad stack is still handled, the saved frame of a
+thread always lies at the same place, and a thread's own stack pointer is a word of that frame.
+Exceptions: `fn exc_handler frame:i64 kind:i64 -> i64 !hw` gets the address of 38 saved words and the vector number
+(0 synchronous, 1 interrupt from the kernel's threads; 4 and 5 from inside a handler; 8 and 9 from a program). The frame
+address it returns is the one resumed: the same one, with another thread's words copied in, switches threads. The words:
+0-14 x0-x14, 15 ESR, 16 ELR, 17 where it came from (3: a program), 18 SPSR, 19 SP_EL0 (the stack pointer of what was
+running, kernel thread or program), 20 FAR, 21-36 x15-x30. Words 14 to 19 and the system call's registers sit
+where pc's x86 frame has rax, the error code, rip, cs, rflags, rsp and rdi rsi rdx r10 r8 r9, so kernel code that reads
+a saved frame by those numbers is the same source on both machines.
+Statics are zeroed by the boot stub from the address in the image header (offset 0x20; 0x28 holds their end), so a
+packer can append data for the first static to the file and move that address up.
 
 Code: variables live in registers by weight (x19-x28, and x10-x15 in a function that calls nothing), the rest in the
 frame; a name assigned once from a number or a static is a constant, and its bounds checks are done here.
@@ -39,8 +54,8 @@ INV = dict(eq='ne', ne='eq', lt='ge', ge='lt', gt='le', le='gt', ult='uge', uge=
 ALU2 = ('add', 'sub', 'mul', 'and', 'or', 'xor', 'shl', 'shr', 'sar', 'div', 'rem', 'udiv', 'urem',
         'rotl', 'rotr', 'rotl32', 'rotr32')
 ALU1 = ('bswap32', 'bswap64', 'popcnt')
-X86ONLY = ('inb', 'inw', 'inl', 'outb', 'outw', 'outl', 'rdmsr', 'wrmsr', 'cpuid', 'lidt', 'lgdt', 'ltr', 'invlpg',
-           'setcr0', 'setcr3', 'setcr4', 'cr0', 'cr2', 'cr3', 'cr4', 'iframe', 'mbinfo', 'mbmagic', 'rflags', 'int', 'int3')
+X86ONLY = ('rdmsr', 'wrmsr', 'cpuid', 'lidt', 'lgdt', 'ltr', 'invlpg',
+           'setcr0', 'setcr3', 'setcr4', 'cr0', 'cr2', 'cr3', 'cr4', 'iframe', 'mbinfo', 'mbmagic', 'rflags', 'int3')
 SYSREGS = {'sctlr_el1': (3, 0, 1, 0, 0), 'cpacr_el1': (3, 0, 1, 0, 2), 'ttbr0_el1': (3, 0, 2, 0, 0), 'ttbr1_el1': (3, 0, 2, 0, 1),
            'tcr_el1': (3, 0, 2, 0, 2), 'esr_el1': (3, 0, 5, 2, 0), 'far_el1': (3, 0, 6, 0, 0), 'mair_el1': (3, 0, 10, 2, 0),
            'vbar_el1': (3, 0, 12, 0, 0), 'elr_el1': (3, 0, 4, 0, 1), 'spsr_el1': (3, 0, 4, 0, 0), 'sp_el0': (3, 0, 4, 1, 0),
@@ -59,6 +74,7 @@ T0, T1, T2, T3, T4 = 16, 17, 8, 18, 9          # scratch
 CALLEE = list(range(19, 29))
 LEAFPOOL = [10, 11, 12, 13, 14, 15]
 UBASE, UDATA, USTK = 0x8000000000, 0x8000100000, 0xe000
+SYSNR, SYSARGS = 14, (8, 9, 12, 5, 7, 6)        # where the kernel's shared code finds them in the saved frame
 NUM = re.compile(r'-?(0x[0-9a-fA-F]+|\d+)\Z')
 
 
@@ -162,7 +178,10 @@ def parse(src):
             params, ret, caps, i = [], False, set(), 2
             while i < len(t):
                 x = t[i]
-                if x in ('isr', 'esr'): raise Err("isr/esr functions are x86 only: on AArch64 every exception goes to exc_handler", n)
+                if x in ('isr', 'esr'):
+                    e = Err("isr/esr functions are x86 only: on AArch64 every exception goes to exc_handler", n)
+                    if ERRORS is None: raise e
+                    ERRORS.append(e); i += 1; continue
                 if x.startswith('!'): caps.add(x[1:])
                 elif x == '->':
                     i += 1
@@ -317,7 +336,7 @@ class Gen:
                     for x in t[4 if r == 'slice' else 3:]: use(x)
                     assign(t[0], 'b')
                 else:
-                    if r in ('call', 'syscall', 'semihost', 'hvc', 'smc'):
+                    if r in ('call', 'syscall', 'semihost', 'hvc', 'smc', 'inb', 'inw', 'inl') or (r == 'rdtsc' and 'tsc_now' in self.P.fns):
                         self.has_call = True
                         fn = self.P.fns.get(t[3]) if r == 'call' and len(t) > 3 else None
                         for j, x in enumerate(t[4 if r == 'call' else 3:]):
@@ -341,7 +360,7 @@ class Gen:
             elif k in ('st8', 'st16', 'st32', 'st64', 'astore'):
                 if len(t) > 1: use(t[1], 'b', 2)
                 for x in t[2:]: use(x)
-            elif k in ('call', 'syscall'):
+            elif k in ('call', 'syscall', 'outb', 'outw', 'outl'):
                 self.has_call = True
                 fn = self.P.fns.get(t[1]) if k == 'call' and len(t) > 1 else None
                 for j, x in enumerate(t[2 if k == 'call' else 1:]):
@@ -607,30 +626,55 @@ class Gen:
         if op == 'bswap32': self.e(0x5AC00800 | (ra << 5) | D)
         elif op == 'bswap64': self.e(0xDAC00C00 | (ra << 5) | D)
         elif op == 'popcnt':
-            self.e(0x9E670000 | (ra << 5))          # fmov d0, x
-            self.e(0x0E205800)                      # cnt v0.8b, v0.8b
-            self.e(0x0E31B800)                      # addv b0, v0.8b
-            self.e(0x1E260000 | D)                  # fmov w, s0
+            # no vector registers anywhere: an interrupt does not save them
+            self.mov(T0, ra) if ra != XZR else self.mov_imm(T0, 0)
+            self.mov_imm(T1, 0x5555555555555555)
+            self.e(0x8A400000 | (T0 << 16) | (1 << 10) | (T1 << 5) | T1)   # x17 = x17 & (x16 >> 1)
+            self.e(0xCB000000 | (T1 << 16) | (T0 << 5) | T0)               # x16 -= x17
+            self.mov_imm(T1, 0x3333333333333333)
+            self.e(0x8A400000 | (T0 << 16) | (2 << 10) | (T1 << 5) | T2)   # x8 = x17 & (x16 >> 2)
+            self.e(0x8A000000 | (T1 << 16) | (T0 << 5) | T0)               # x16 &= x17
+            self.e(0x8B000000 | (T2 << 16) | (T0 << 5) | T0)               # x16 += x8
+            self.e(0x8B400000 | (T0 << 16) | (4 << 10) | (T0 << 5) | T0)   # x16 += x16 >> 4
+            self.mov_imm(T1, 0x0F0F0F0F0F0F0F0F)
+            self.e(0x8A000000 | (T1 << 16) | (T0 << 5) | T0)
+            self.mov_imm(T1, 0x0101010101010101)
+            self.e(0x9B007C00 | (T1 << 16) | (T0 << 5) | T0)               # x16 *= x17
+            self.e(0xD340FC00 | (56 << 16) | (T0 << 5) | D)                # D = x16 >> 56
         else: self.err(f"unknown operation '{op}'")
 
     # ---------------------------------------------------------------- calls
     def needcap(self, c):
         if c not in self.f.caps: self.err(f"needs !{c}")
 
-    def args(self, toks, params):
-        """load arguments into x0.. ; sources are never argument registers"""
+    def args(self, toks, params, regs=(0, 1, 2, 3, 4, 5, 6, 7)):
+        """load arguments into x0.. (or the system call's registers); sources are never argument registers"""
         r = 0
         for tok, ty in zip(toks, params):
             if ty == 'b':
                 bk = self.bufk(tok)
                 if bk[0] == 's':
-                    self.bufregs(bk, r, r + 1)
+                    a, b = self.bufregs(bk, regs[r], regs[r + 1])
                 else:
-                    self.into(r, bk[0]); self.into(r + 1, bk[1])
+                    self.into(regs[r], bk[0]); self.into(regs[r + 1], bk[1])
                 r += 2
             else:
-                self.into(r, self.opk(tok)); r += 1
+                self.into(regs[r], self.opk(tok)); r += 1
         return r
+
+    def port(self, name, size, toks, dtok):
+        """port I/O is what the program's own port_in / port_out make of it (a PCI I/O window, a debug port, or nothing)"""
+        self.needcap('hw')
+        fn = self.P.fns.get(name)
+        want = ['i', 'i'] if name == 'port_in' else ['i', 'i', 'i']
+        if fn is None or [ty for _, ty in fn.params] != want or fn.ret != (name == 'port_in'):
+            self.err("port I/O on AArch64 needs: fn port_in port:i64 size:i64 -> i64 !hw  and  fn port_out port:i64 v:i64 size:i64 !hw")
+        if len(toks) != len(want) - 1: self.err("x = inb PORT | outb PORT VALUE")
+        for j, x in enumerate(toks): self.into(j, self.opk(x))
+        self.mov_imm(len(toks), size)
+        self.callfix.append((len(self.w), name)); self.e(0x94000000)
+        if dtok is not None:
+            if self.target(dtok, 'i'): self.put(dtok, 0)
 
     def call(self, t, i, dtok):
         fn = self.P.fns.get(t[i])
@@ -649,19 +693,20 @@ class Gen:
         self.needcap('os')
         a = t[i:]
         if not 1 <= len(a) <= 7: self.err("syscall NR [up to 6 arguments]")
-        self.into(8, self.opk(a[0]))
         tys = ['b' if self.lookup(x, 'b') == 'b' else 'i' for x in a[1:]]
         if sum(2 if ty == 'b' else 1 for ty in tys) > 6: self.err("syscall takes at most 6 argument registers")
-        self.args(a[1:], tys)
-        self.e(0xD4000001)
+        self.into(SYSNR, self.opk(a[0]))
+        self.args(a[1:], tys, SYSARGS)
+        self.e(0xD4000001 | (0x80 << 5))                                    # svc #0x80
         if dtok is not None:
-            if self.target(dtok, 'i'): self.put(dtok, 0)
+            if self.target(dtok, 'i'): self.put(dtok, SYSNR)
 
     # ---------------------------------------------------------------- statements
     def assign(self, t):
         x, r, nt = t[0], t[2], len(t)
         if r == 'call': return self.call(t, 3, x)
         if r == 'syscall': return self.syscall(t, 3, x)
+        if r in ('inb', 'inw', 'inl'): return self.port('port_in', {'inb': 1, 'inw': 2, 'inl': 4}[r], t[3:], x)
         if r in X86ONLY: self.err(f"'{r}' is an x86 form")
         if r == 'len':
             bk = self.bufk(t[3])
@@ -737,6 +782,10 @@ class Gen:
             return
         if r == 'rdtsc':
             self.needcap('hw')
+            if 'tsc_now' in self.P.fns:                                     # the program's own clock (see the notes at the top)
+                self.callfix.append((len(self.w), 'tsc_now')); self.e(0x94000000)
+                if self.target(x, 'i'): self.put(x, 0)
+                return
             self.e(0xD53BE040 | T0)                                         # mrs x16, cntvct_el0
             if self.target(x, 'i'): self.put(x, T0)
             return
@@ -908,6 +957,11 @@ class Gen:
             self.cmp(self.opk(t[2]), self.opk(t[3])); self.trap_unless(t[1])
         elif k == 'call': self.call(t, 1, None)
         elif k == 'syscall': self.syscall(t, 1, None)
+        elif k in ('outb', 'outw', 'outl'): self.port('port_out', {'outb': 1, 'outw': 2, 'outl': 4}[k], t[1:], None)
+        elif k == 'int':
+            self.needcap('hw')
+            if len(t) != 2: self.err('int N')
+            self.e(0xD4000001 | ((cval(self.P, t[1], self.line) & 0xFFFF) << 5))           # svc #N
         elif k in ('st8', 'st16', 'st32', 'st64'): self.store(t)
         elif k == 'astore':
             if len(t) != 4: self.err("astore BUF INDEX VALUE")
@@ -1038,7 +1092,7 @@ class Asm:
             off = self.labels[t] - at
             if kind == 'b': self.w[at] |= off & 0x3FFFFFF
             elif kind == 'c': self.w[at] |= (off & 0x7FFFF) << 5
-            else: self.w[at] |= ((off & 3) << 29) | (((off >> 2) & 0x7FFFF) << 5)
+            else: self.w[at] |= (((off * 4) & 3) << 29) | ((off & 0x7FFFF) << 5)      # adr: a byte offset
         return struct.pack(f'<{len(self.w)}I', *self.w)
 
 
@@ -1048,16 +1102,24 @@ def str_(rt, rn, off): return 0xF9000000 | ((off // 8) << 10) | (rn << 5) | rt
 def ldr_(rt, rn, off): return 0xF9400000 | ((off // 8) << 10) | (rn << 5) | rt
 
 STUB_OFF, CELL_OFF, VEC_OFF, COMMON_OFF, CODE_OFF = 0x40, 0x400, 0x800, 0x1000, 0x2000
-FRAME = 288
+FRAME = 304
+XSTACK = 0x10000
+
+
+ERRORS = None            # a list: collect every function's first error instead of stopping at the first (--all-errors)
 
 
 def compile_fns(P, nstat):
     words, callfix, addrfix = [], [], []
     for f in P.fnlist:
-        g = Gen(P, f, False, nstat); ws = g.gen()
-        if ws is None:
-            g = Gen(P, f, True, nstat); ws = g.gen()
-            if ws is None: raise Err(f"fn {f.name}: too large", f.line)
+        try:
+            g = Gen(P, f, False, nstat); ws = g.gen()
+            if ws is None:
+                g = Gen(P, f, True, nstat); ws = g.gen()
+                if ws is None: raise Err(f"fn {f.name}: too large", f.line)
+        except Err as e:
+            if ERRORS is None: raise
+            ERRORS.append(e); ws = [0xD4200020]; g.callfix, g.addrfix = [], []
         f.off = len(words)
         callfix += [(f.off + at, nm) for at, nm in g.callfix]
         addrfix += [(f.off + at, k, nm, ad) for at, k, nm, ad in g.addrfix]
@@ -1093,7 +1155,7 @@ def build(src, base=0x40080000, stack=0x40000):
         pre.e(0xD1400000 | ((USTK >> 12) << 10) | (T0 << 5) | T0)       # sub x16, x16, #USTK
         pre.mov_imm(T1, UDATA); pre.e(str_(T0, T1, 0))
         pre.label('call'); pre.e(0x94000000)                            # bl main
-        pre.mov_imm(8, 0); pre.e(0xD4000001)                            # exit(result)
+        pre.e(0xAA0003E0 | SYSARGS[0]); pre.mov_imm(SYSNR, 0); pre.e(0xD4000001 | (0x80 << 5))   # exit(result)
         pre.label('spin'); pre.b('spin')
         calli = pre.labels['call']
         stub = pre.resolve()
@@ -1108,7 +1170,8 @@ def build(src, base=0x40080000, stack=0x40000):
     faddr = {f.name: fbase + 4 * f.off for f in P.fnlist}
     saddr = {nm: (dbase + v[1] if v[0] == 'static' else v[1]) for nm, v in P.statics.items()}
     stack_top = dend + stack
-    dataend = (stack_top + 0xFFF) & ~0xFFF if not user else (dend + 0xFFF) & ~0xFFF
+    xstack_top = stack_top + XSTACK
+    dataend = (xstack_top + 0xFFF) & ~0xFFF if not user else (dend + 0xFFF) & ~0xFFF
     cell = base + CELL_OFF
     apent = base + CELL_OFF + 16
     for at, nm in callfix:
@@ -1131,11 +1194,12 @@ def build(src, base=0x40080000, stack=0x40000):
         return bytes(img), '\n'.join(mp) + '\n'
     # ---- boot stub
     a = Asm(base + STUB_OFF)
+    a.labels['hdr'] = -(STUB_OFF // 4)
     a.e(0xAA0003E0 | 19)                                      # mov x19, x0 (device tree)
     a.mrs(1, 'currentel')
     a.e(0xF1000000 | (8 << 10) | (1 << 5) | 31)               # cmp x1, #8 (EL2?)
     a.bcond(1, 'el1')
-    a.mov_imm(1, 1 << 31); a.msr('hcr_el2', 1)                # EL1 runs AArch64
+    a.mov_imm(1, 1 << 31 | 1 << 29); a.msr('hcr_el2', 1)      # EL1 runs AArch64; nothing answers hvc, so it is undefined
     a.mov_imm(1, 3); a.msr('cnthctl_el2', 1)                  # EL1 may read the counters and use its timers
     a.e(0xD2800001); a.msr('cntvoff_el2', 1)
     a.mov_imm(1, 0x3C5); a.msr('spsr_el2', 1)                 # EL1h, DAIF masked
@@ -1143,9 +1207,12 @@ def build(src, base=0x40080000, stack=0x40000):
     a.e(0xD69F03E0)                                           # eret
     a.label('el1')
     a.mov_imm(1, 3 << 20); a.msr('cpacr_el1', 1); a.e(0xD5033FDF)   # FP/SIMD on, isb
-    a.mov_imm(1, stack_top); a.e(0x9100003F)                   # mov sp, x1
+    a.mov_imm(1, xstack_top); a.e(0x9100003F)                  # mov sp, x1: exceptions get a stack of their own (SP_EL1)
+    a.mov_imm(1, stack_top); a.msr('sp_el0', 1)
+    a.e(0xD50040BF)                                           # msr spsel, #0: the kernel's threads run on SP_EL0
     a.mov_imm(1, base + VEC_OFF); a.msr('vbar_el1', 1); a.e(0xD5033FDF)
-    a.mov_imm(1, dbase); a.mov_imm(2, dend)
+    a.adr(1, 'hdr'); a.e(ldr_(1, 1, 0x20)); a.mov_imm(2, dend)  # zero from the address in the header: a packer that
+                                                              # appends data for the first static moves it up
     a.e(0xEB000000 | (2 << 16) | (1 << 5) | 31)               # cmp x1, x2
     a.bcond(2, 'zeroed')                                      # b.hs
     a.label('zero'); a.e(0xA8810000 | (31 << 10) | (1 << 5) | 31)   # stp xzr, xzr, [x1], #16
@@ -1163,7 +1230,7 @@ def build(src, base=0x40080000, stack=0x40000):
     s.mrs(1, 'currentel')
     s.e(0xF1000000 | (8 << 10) | (1 << 5) | 31)
     s.bcond(1, 'el1')
-    s.mov_imm(1, 1 << 31); s.msr('hcr_el2', 1)
+    s.mov_imm(1, 1 << 31 | 1 << 29); s.msr('hcr_el2', 1)
     s.mov_imm(1, 3); s.msr('cnthctl_el2', 1)
     s.e(0xD2800001); s.msr('cntvoff_el2', 1)
     s.mov_imm(1, 0x3C5); s.msr('spsr_el2', 1)
@@ -1171,19 +1238,29 @@ def build(src, base=0x40080000, stack=0x40000):
     s.e(0xD69F03E0)
     s.label('el1')
     s.mov_imm(1, 3 << 20); s.msr('cpacr_el1', 1); s.e(0xD5033FDF)
-    s.e(0x9100001F | (19 << 5))                               # mov sp, x19
+    s.e(0x9100001F | (19 << 5))                               # mov sp, x19: this processor's exception stack
+    s.e(ldr_(1, 19, 0)); s.msr('sp_el0', 1)                    # its first word is the stack its idle thread runs on
+    s.e(0xD50040BF)                                           # msr spsel, #0
     s.mov_imm(1, base + VEC_OFF); s.msr('vbar_el1', 1); s.e(0xD5033FDF)
     if 'ap_main' in faddr: s.bl_abs(faddr['ap_main'])
     s.label('hang'); s.e(0xD503207F); s.b('hang')
     apstub = s.resolve()
     assert apent + len(apstub) <= base + VEC_OFF
-    # ---- common exception path
+    # ---- common exception path. The frame (38 words): 0-14 x0-x14, 15 ESR, 16 ELR, 17 where it came from (3: a program),
+    # 18 SPSR, 19 SP_EL0, 20 FAR, 21-36 x15-x30. Words 15 to 19 sit where the x86 kernel's frame has the error code, rip, cs,
+    # rflags and rsp, and the system call's registers (x14, x8, x9, x12, x5, x7, x6) where it has rax, rdi, rsi, rdx, r10, r8, r9.
     c = Asm(base + COMMON_OFF)
-    for r in range(2, 30, 2): c.e(stp(r, r + 1, 31, 8 * r))
-    c.e(str_(30, 31, 240))
-    c.mrs(2, 'elr_el1'); c.mrs(3, 'spsr_el1'); c.e(stp(2, 3, 31, 248))
-    c.mrs(2, 'esr_el1'); c.mrs(3, 'far_el1'); c.e(stp(2, 3, 31, 264))
-    c.mrs(2, 'sp_el0'); c.e(str_(2, 31, 280))
+    for r in range(2, 14, 2): c.e(stp(r, r + 1, 31, 8 * r))
+    c.e(str_(14, 31, 112)); c.e(str_(15, 31, 168))
+    for r in range(16, 30, 2): c.e(stp(r, r + 1, 31, 8 * (r + 6)))
+    c.e(str_(30, 31, 288))
+    c.mrs(2, 'esr_el1'); c.mrs(3, 'elr_el1'); c.e(stp(2, 3, 31, 120))
+    c.mrs(3, 'spsr_el1')
+    c.e(0xF27E047F)                                           # tst x3, #0xc      (exception level 0: a program)
+    c.e(0x9A9F17E4)                                           # cset x4, eq
+    c.e(0x8B040484)                                           # add x4, x4, x4, lsl #1
+    c.e(stp(4, 3, 31, 136))
+    c.mrs(2, 'sp_el0'); c.mrs(3, 'far_el1'); c.e(stp(2, 3, 31, 152))
     c.e(0x910003E0)                                           # mov x0, sp
     if 'exc_handler' in faddr:
         h = P.fns['exc_handler']
@@ -1191,30 +1268,33 @@ def build(src, base=0x40080000, stack=0x40000):
         c.bl_abs(faddr['exc_handler'])
     else: c.label('spin'); c.b('spin')
     c.e(0x9100001F)                                           # mov sp, x0
-    c.e(ldr_(2, 31, 280)); c.msr('sp_el0', 2)
-    c.e(ldp(2, 3, 31, 248)); c.msr('elr_el1', 2); c.msr('spsr_el1', 3)
-    for r in range(2, 30, 2): c.e(ldp(r, r + 1, 31, 8 * r))
-    c.e(ldr_(30, 31, 240))
+    c.e(ldr_(2, 31, 128)); c.msr('elr_el1', 2)
+    c.e(ldr_(2, 31, 144)); c.msr('spsr_el1', 2)
+    c.e(ldr_(2, 31, 152)); c.msr('sp_el0', 2)
+    for r in range(2, 14, 2): c.e(ldp(r, r + 1, 31, 8 * r))
+    c.e(ldr_(14, 31, 112)); c.e(ldr_(15, 31, 168))
+    for r in range(16, 30, 2): c.e(ldp(r, r + 1, 31, 8 * (r + 6)))
+    c.e(ldr_(30, 31, 288))
     c.e(ldp(0, 1, 31, 0))
-    c.e(0x910003FF | (FRAME << 10))                           # add sp, sp, #288
+    c.e(0x910003FF | (FRAME << 10))                           # add sp, sp, #FRAME
     c.e(0xD69F03E0)                                           # eret
     common = c.resolve()
     assert len(common) <= CODE_OFF - COMMON_OFF
     vec = bytearray()
     for k in range(16):
         v = Asm(base + VEC_OFF + 0x80 * k)
-        v.e(0xD1000000 | (FRAME << 10) | (31 << 5) | 31)      # sub sp, sp, #288
+        v.e(0xD1000000 | (FRAME << 10) | (31 << 5) | 31)      # sub sp, sp, #FRAME
         v.e(stp(0, 1, 31, 0))
         v.e(0xD2800000 | (k << 5) | 1)                        # mov x1, #k
         v.e(0x14000000 | (((base + COMMON_OFF - v.pc()) >> 2) & 0x3FFFFFF))
         vec += v.resolve().ljust(0x80, b'\0')
     out = bytearray(CODE_OFF) + code
-    out[0:64] = struct.pack('<IIQQQQQQII', 0x14000000 | (STUB_OFF >> 2), 0xD503201F, base & 0x1FFFFF, dataend - base, 0, 0, 0, 0, 0x644D5241, 0)
+    out[0:64] = struct.pack('<IIQQQQQQII', 0x14000000 | (STUB_OFF >> 2), 0xD503201F, base & 0x1FFFFF, dataend - base, 0, dbase, dend, 0, 0x644D5241, 0)
     out[STUB_OFF:STUB_OFF + len(stub)] = stub
     out[CELL_OFF + 16:CELL_OFF + 16 + len(apstub)] = apstub
     out[VEC_OFF:VEC_OFF + len(vec)] = vec
     out[COMMON_OFF:COMMON_OFF + len(common)] = common
-    mp += [f"{stack_top:016x} =stacktop"]
+    mp += [f"{stack_top:016x} =stacktop", f"{xstack_top:016x} =xstacktop"]
     return bytes(out), '\n'.join(mp) + '\n'
 
 
@@ -1228,6 +1308,7 @@ def main(argv):
         elif a == '--map': map_path = argv[i + 1]; i += 1
         elif a == '--base': base = int(argv[i + 1], 0); i += 1
         elif a == '--stack': stack = int(argv[i + 1], 0); i += 1
+        elif a == '--all-errors': globals()['ERRORS'] = []
         elif a in ('-h', '--help'): print(__doc__); return 0
         else: src_path = a
         i += 1
@@ -1239,6 +1320,11 @@ def main(argv):
         if e.line:
             ls = src.split('\n')
             if 0 < e.line <= len(ls): sys.stderr.write(f"  {e.line}: {ls[e.line - 1].strip()}\n")
+        return 1
+    if ERRORS:
+        ls = src.split('\n')
+        for e in ERRORS: sys.stderr.write(f"pca64: {e.msg} (line {e.line})    {ls[e.line - 1].strip() if 0 < e.line <= len(ls) else ''}\n")
+        sys.stderr.write(f"pca64: {len(ERRORS)} functions with errors\n")
         return 1
     if out_path: open(out_path, 'wb').write(img)
     else: sys.stdout.buffer.write(img)

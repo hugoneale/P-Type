@@ -34,12 +34,17 @@ step throw the step's working tensors away and keep the weights.
 | `t[i]`, `t[i] = v`, `t.grad[i]` | `tn_get m t i`, `tn_set m t i v`, `tn_grad m t i` | values are f32 bits; `tn_data`, `tn_gradat` give the word where they start |
 | `t.numel()`, `t.shape[k]`, `t.dim()` | `tn_size`, `tn_dim m t k`, `tn_ndim` | |
 | `a + b`, `a - b`, `a * b` | `tn_add`, `tn_sub`, `tn_mul` | b may be a's shape, the shape of a's last dimensions, or one element |
-| `a @ b` | `tn_matmul` | two dimensions |
+| `a @ b` | `tn_matmul` | with more than two dimensions, block by block, or every block of a by one b |
 | `a.t()` | `tn_t` | |
 | `a[:, c0:c0+n]`, `torch.cat((a, b), dim=1)` | `tn_cols m a c0 n`, `tn_catc m a b` | columns cut out and joined, for the heads of attention |
 | `relu tanh sigmoid exp log gelu` | `tn_relu tn_tanh tn_sigmoid tn_exp tn_log tn_gelu` | |
 | `F.layer_norm(a, (c,))` | `tn_norm m a` | over the last dimension; the weight and bias are a `tn_mul` and a `tn_add` |
 | `a.sum()`, `a.mean()` | `tn_sum`, `tn_mean` | over every element |
+| `a.view(d0, d1, d2, -1)` | `tn_view m a d0 d1 d2` | the last dimension is worked out; 0 for the ones not wanted |
+| `a.transpose(i, j)` | `tn_swap m a i j` | i below j |
+| `a.repeat_interleave(n, dim=1)` | `tn_rep m a n` | the shared key and value heads of Llama and Qwen |
+| `F.silu(a)`, `F.rms_norm(a, (c,), eps=e)` | `tn_silu`, `tn_rms m a e` | e is f64 |
+| rotary positions | `tn_rope m a p0 theta` | as Llama and Qwen use them; p0 is the first place, theta f64 |
 | `torch.softmax(a, dim=-1)` | `tn_softmax m a` | over the last dimension |
 | `F.embedding(idx, w)` | `tn_embed m w idx` | idx holds row numbers as integers |
 | `F.cross_entropy(a, y)` | `tn_xent m a y` | y holds class numbers as integers |
@@ -61,10 +66,21 @@ Measured by `tests/test_tn.py` against PyTorch 2.16 on this processor, single pr
 - One transformer block (embedding, attention with a mask, normalisation, a GELU network, cross entropy) gives the same
   loss, output and all 13 gradients as PyTorch.
 - PyTorch's own `TransformerEncoderLayer` (2 heads, GELU, a causal mask), rebuilt here from its saved weights, gives the same output.
+- Whole Llama and Qwen2 models built by the `transformers` library (2 layers, random weights, shared key and value heads, two
+  sequences at once), rebuilt here from their weight files, give the same output to 1 part in 100,000, the same loss and
+  the same gradients. They are small models made for the test, not trained ones.
 - A weight file written by the real safetensors library is read back bit for bit, 16-bit floats included.
 - `exp`, `log`, `tanh` and `erf` are written in P-Type, as the language has only `+ - * /` and the square root. In double
   precision they are within one unit in the last place of the C library for `exp` and `log`.
 - The VM and native x86-64 give the same bits.
+
+## Text to numbers
+
+[`lib/tk.p`](../lib/tk.p) reads the `tokenizer.json` that published models come with, and turns text into the model's numbers
+and back: `tk_load k f`, `tk_encode k t out`, `tk_text k id out`. It knows byte-level BPE with the three ways of splitting text
+that GPT-2, Qwen and Llama 3 use. `tests/test_tk.py` compares it with the `tokenizers` library on 326 texts for each, with
+Unicode, spaces and added tokens such as `<|im_start|>`, on small tokenizers trained for the test. It does not put combined
+characters into one form first (NFC, which Qwen's file asks for); most text already is.
 
 ## What it is not yet
 
@@ -73,5 +89,5 @@ Measured by `tests/test_tn.py` against PyTorch 2.16 on this processor, single pr
   left is the wider vectors PyTorch uses (NeOS allows SSE2 only), working in blocks that fit the cache, and more cores.
 - **Where it runs.** The reference toolchain (VM and x86-64), and `pc` since it has floating point. Inside NeOS it
   must be a ring 3 program: NeOS keeps the float registers for those and not for the kernel. Not yet run there.
-- **Not there yet:** convolution, batches of sequences, 8-bit numbers, a tokenizer,
+- **Not there yet:** convolution, 8-bit numbers, keeping the keys and values of earlier words while writing text,
   graphics cards.

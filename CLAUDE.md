@@ -54,6 +54,7 @@ here is a change to every NeOS image.
 |---|---|
 | `lib/` | Libraries in P-Type: `lm.p` and `rx.p` (the language model and Reflex, used by NeOS), `fx.p` and `op.p` (effects, motion), `uw.p`, `up.p`, others (`docs/FAMILY.md`). Test: `tests/test_family.py`, `tests/test_aplm.py` |
 | `lib/tn.p` | Tensors with automatic gradients, checked against PyTorch (`docs/TENSOR.md`, `examples/tn/`). Uses floats and the `vf32` vector operations. Test: `tests/test_tn.py` |
+| `lib/tk.p` | Tokenizer that reads a published `tokenizer.json` (GPT-2, Qwen, Llama 3), after `lib/tn.p`. Its end is written by `tools/gen_tkuni.py`. Test: `tests/test_tk.py` |
 | `std/` | Small standard library (`docs/STDLIB.md`). Test: `tests/test_std.py`, `tests/test_std2.py` |
 | `studio/` | P-Type Studio: facts, changes, proof, scoreboard (`docs/STUDIO.md`). Test: `tests/test_studio.py` |
 | `tools/` | `aplm/` (model conversion and reference), benchmarks, and the scripts that draw the graphics |

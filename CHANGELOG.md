@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+- **Floating point in `pc` (Prism).** The seventeen float operations of the reference, f64 and f32, and float literals, with the same
+  bits as the reference on 2,752 operations and 876 literals, NaN and traps included. A literal is read with whole numbers only and
+  rounded correctly, so the compiler needs no floats to build itself. `lib/tn.p`, the tensor library, built by `pc`, trains its
+  example network to the same bits as the reference after 200 steps. Float literals may now stand in a compact expression in both
+  front ends (`fadd(x, 1.5e-10)`): the sign of an exponent was read as a subtraction. `tests/test_pc_float.py`.
 - **`pc` says what is wrong, in words (Prism).** `pc: error 4 line 8` is now `pc: error 4 line 8: a name that is not a number and not a
   constant`, followed by the line itself as it was written. Errors about the whole program (no `main`, too large) name no line. The
-  words for all 92 errors live in `selfhost/errors.txt`, which had never been written down; `tools/gen_pcerr.py` writes them into
+  words for all 82 errors live in `selfhost/errors.txt`, which had never been written down; `tools/gen_pcerr.py` writes them into
   `pc.p` and into the table in `selfhost/README.md`, and refuses an error that has no words. The seed grows by 7 KB.
 - **`pc` reads compact P-Type itself (the first piece of Prism).** `x = a + b * c`, `s.u32[i] += 1`, `f(x, y)`, `if a < b`, `while`,
   `if COND break`, `ret a + b` and untyped parameters no longer need `p op` and Python between a source file and its image. A new

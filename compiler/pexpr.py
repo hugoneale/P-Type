@@ -36,8 +36,18 @@ FUNC1 = {'bswap32', 'bswap64', 'popcnt', 'fsqrt', 'itof', 'ftoi', 'f32sqrt', 'ft
 WIDTH = {'u8': ('8', ''), 'u16': ('16', ''), 'u32': ('32', ''), 'u64': ('64', ''), 'i64': ('64', ''),
          'i8': ('8', 's'), 'i16': ('16', 's'), 'i32': ('32', 's')}
 COMPOUND = {'+=': '+', '-=': '-', '*=': '*', '/=': '/', '%=': '%', '&=': '&', '|=': '|', '^=': '^', '<<=': '<<', '>>=': '>>'}
-TOK = re.compile(r"\s*(0x[0-9a-fA-F]+|\d+|u<=|u>=|u<|u>|<<=|>>=|[-+*/%&|^]=|<<|>>|==|!=|<=|>=|[A-Za-z_$][\w.$]*|[-+*/%&|^~()\[\],<>=])")
-OPCH = re.compile(r'[+*/%&|^~()\[\]<>!]|(?<=[\w)\]])-|-(?=\s)')
+# a float literal: 0.5  1e-3  2.5e+10f  1.0f32  3f32. Its sign of the exponent is no operation, and its point no field.
+FLT = r"\d+\.\d*(?:[eE][-+]?\d+)?(?:f32|f)?|\d+[eE][-+]?\d+(?:f32|f)?|\d+f32"
+FLTAT = re.compile(r"(?<![\w.$])(?:" + FLT + ")")
+TOK = re.compile(r"\s*(0x[0-9a-fA-F]+|" + FLT + r"|\d+|u<=|u>=|u<|u>|<<=|>>=|[-+*/%&|^]=|<<|>>|==|!=|<=|>=|[A-Za-z_$][\w.$]*|[-+*/%&|^~()\[\],<>=])")
+_OPCH = re.compile(r'[+*/%&|^~()\[\]<>!]|(?<=[\w)\]])-|-(?=\s)')
+
+
+class OPCH:
+    """Does the text have something only the compact form writes? Float literals are looked past."""
+    @staticmethod
+    def search(text):
+        return _OPCH.search(FLTAT.sub('0', text))
 
 
 def lex(s, n):
@@ -112,7 +122,7 @@ class P:
         if x == '-':
             self.take()
             y = self.peek()
-            if y is not None and re.match(r'^(0x[0-9a-fA-F]+|\d+)$', y):
+            if y is not None and re.match(r'^(0x[0-9a-fA-F]+|\d+|' + FLT + ')$', y):
                 self.take(); return ('v', '-' + y)
             return ('op', f'sub 0 {self.val(self.unary())}')
         if x == '~':
@@ -135,7 +145,7 @@ class P:
 
     def atom(self):
         x = self.take()
-        if re.match(r'^(0x[0-9a-fA-F]+|\d+)$', x):
+        if re.match(r'^(0x[0-9a-fA-F]+|\d+|' + FLT + ')$', x):
             return ('v', x)
         if not re.match(r'^[A-Za-z_$]', x):
             raise PError(f"line {self.n}: unexpected '{x}' in a compact expression")

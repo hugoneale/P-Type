@@ -47,6 +47,16 @@ undefined behaviour.
 the bytes they always did. The rules are those of the reference front end (`compiler/pexpr.py`), and `tests/test_pc_compact.py`
 compares the two on every example and library. An error names the line of the input.
 
+## Floating point (Prism)
+
+A float is its bit pattern in an i64, as in the reference, so whole-number and float operations mix freely on one value and
+f32 values are read and written with `ld32` and `st32`. `pc` has the reference's seventeen operations (`fadd fsub fmul fdiv fsqrt
+itof ftoi feq flt fle`, `f32add f32sub f32mul f32div f32sqrt`, `ftof32 f32tof`) with the same results bit for bit: one NaN for
+every NaN, `ftoi` traps on a NaN and on a number that does not fit. Literals are `0.5`, `-104.0`, `1.5e-10`, `2.5f` and, for f32,
+`1.0f32`; `pc` turns the text into bits with whole numbers only, rounded to nearest and to even on a tie, as Python does. They
+may stand inside a compact expression. The code uses SSE2 through xmm0 and xmm1: a kernel that runs it must have switched SSE on
+and must save those registers when it changes task. `tests/test_pc_float.py`.
+
 ## Errors
 
 `pc: error E line N: what it means`, then the line itself. The words live in `selfhost/errors.txt`; `tools/gen_pcerr.py`
@@ -137,6 +147,7 @@ writes them into `pc.p` and into this table.
 | 103 | an expression that stops short |
 | 104 | a test with no comparison in it |
 | 105 | words left over after an expression |
+| 106 | a float literal pc cannot read, or one of over 800 digits |
 <!-- errors-end -->
 That section of `pc.p` is itself written in the compact form.
 
@@ -207,7 +218,7 @@ its own copy and its own line. Anything but a single number from 3 to 9 after `m
 ## What it does not do yet (honest list)
 
 - `use`/`import`, `struct`, `enum`, `table`, macros and the sister languages still need the Python front end (`ppre.py`).
-- No floats, narrow types, threads, function pointers, vectors, regions or dP.
+- No narrow types, threads, function pointers, vectors, regions or dP.
 - x86-64 only (Linux programs or bare kernels). The AArch64 and RISC-V backends are still Python.
 - Variables live in registers and loops are tight (see `docs/OPTIMISATION.md`), short functions are
   compiled in place, but nothing is vectorised (fib(38): 0.20 s, C 0.07 s).

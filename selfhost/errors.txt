@@ -83,3 +83,4 @@
 103 an expression that stops short
 104 a test with no comparison in it
 105 words left over after an expression
+106 a float literal pc cannot read, or one of over 800 digits

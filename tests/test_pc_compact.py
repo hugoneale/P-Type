@@ -109,15 +109,20 @@ with tempfile.TemporaryDirectory() as d:
 
     # 3. errors
     rc, _, err = pc("fn main -> i64 !os\n  x = 1 + 2\n  ; a comment\n  y = x * (3 + 4)\n  while y > 0\n    y -= 1\n  end\n  z = nosuch + 1\n  ret z\nendfn\n")
-    check(rc == 1 and err == 'pc: error 4 line 8', 'an unknown name is reported on its input line', err)
+    check(rc == 1 and err == 'pc: error 4 line 8: a name that is not a number and not a constant\n    z = nosuch + 1', 'an unknown name is reported on its input line, in words, with the line', err)
     rc, _, err = pc("fn main -> i64 !os\n  x = 1 +\n  ret x\nendfn\n")
-    check(rc == 1 and err == 'pc: error 103 line 2', 'an expression that stops short is error 103', err)
+    check(rc == 1 and err.startswith('pc: error 103 line 2: '), 'an expression that stops short is error 103', err)
     rc, _, err = pc("fn main -> i64 !os\n  x = 1\n  if x + 1\n    x = 2\n  end\n  ret x\nendfn\n")
-    check(rc == 1 and err == 'pc: error 104 line 3', 'a compact test with no comparison is error 104', err)
+    check(rc == 1 and err.startswith('pc: error 104 line 3: '), 'a compact test with no comparison is error 104', err)
     rc, _, err = pc("fn main -> i64 !os\n  x = (1 + 2) 3\n  ret x\nendfn\n")
-    check(rc == 1 and err == 'pc: error 105 line 2', 'words left over after an expression are error 105', err)
+    check(rc == 1 and err.startswith('pc: error 105 line 2: '), 'words left over after an expression are error 105', err)
     rc, _, err = pc("fn main -> i64 !os\n  x = 1 @ 2\n  ret x + 1\nendfn\n")
     check(rc == 1 and err.startswith('pc: error 100 line 3') or err.startswith('pc: error'), 'a sign the compact form does not know is an error', err)
+
+    rc, _, err = pc("fn f a:i64\nendfn\n")
+    check(rc == 1 and err == 'pc: error 90: there is no function main', 'an error about the whole program names no line', err)
+    g = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'gen_pcerr.py'), '--check'], capture_output=True, text=True)
+    check(g.returncode == 0, 'every error of pc.p has its words, and pc.p and the README table are up to date', g.stderr)
 
     # 4. an interrupt function keeps its mark
     k = open(os.path.join(ROOT, 'examples', 'bare', 'interrupts.p')).read()

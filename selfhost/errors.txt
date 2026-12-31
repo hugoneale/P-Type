@@ -24,7 +24,7 @@
 27 const needs a name and a value
 28 more than 16000 constants
 29 static needs a name and a size (mmio also an address)
-30 more than 2000 statics
+30 more than 8000 statics or 5000 texts
 31 a static of size 0 or over 1 GiB
 32 fn inside a function: an endfn is missing above
 33 endfn with no function open
@@ -86,3 +86,4 @@
 106 a float literal pc cannot read, or one of over 800 digits
 107 a vector operation with the wrong number of buffers or values
 108 this name was set inside a block that has ended: set it before the block
+109 a text or character that is empty, has no end, or has a \ that means nothing

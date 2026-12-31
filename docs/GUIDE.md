@@ -60,7 +60,7 @@ Declare what the host offers with `import`, and what each function may use with 
 ## 7. Limits and safety knobs
 | Limit | Value |
 |---|---|
-| live values per function | 24 (buf in the first 10) |
+| live values per function | 24 (at most five bufs at once) |
 | parameter slots | 6 (buf = 2) |
 | VM fuel | `run_vm(..., fuel=N)` stops runaway loops |
 | VM call depth | `depth_limit` |

@@ -22,6 +22,7 @@ int main(int argc,char**argv){
   /* regions: PITH_REGIONS="off:size,..." -> zeroed memory, its address written at code+off */
   char*rp=getenv("PITH_REGIONS");
   while(rp&&*rp){long off=strtol(rp,&rp,10);rp++;long n=strtol(rp,&rp,10);void*m=0;if(posix_memalign(&m,64,n?n:1))return 3;memset(m,0,n);
+    if(*rp==':'){rp++;for(long j=0;j<n;j++){unsigned v;sscanf(rp,"%2x",&v);((uint8_t*)m)[j]=v;rp+=2;}}
     memcpy(code+off,&m,8);if(*rp==',')rp++;}
   __builtin___clear_cache((char*)code,(char*)code+sz);
   uint64_t a[6]={0};int na=0;uint8_t*bufs[6];size_t blen[6];int nb=0;int bidx[6];

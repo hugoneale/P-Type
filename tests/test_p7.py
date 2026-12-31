@@ -33,7 +33,7 @@ class Cross:
 
     def call(self, name, args):
         a = [('@' + bytes(x).hex()) if isinstance(x, (bytes, bytearray)) else str(s64(x)) for x in args]
-        env = dict(os.environ, PITH_REGIONS=','.join(f'{o}:{self.mod.regions[r].size}' for o, r in self.regs))
+        env = dict(os.environ, PITH_REGIONS=','.join(f'{o}:{self.mod.regions[r].size}' + (':' + self.mod.regions[r].init.hex() if self.mod.regions[r].init else '') for o, r in self.regs))
         env['PITH_PATCH' if self.arch == 'a64' else 'PITH_LIT'] = ','.join(map(str, self.pat))
         r = subprocess.run(QEMU[self.arch] + [f'{TMP}/h_{self.arch}', self.path, str(self.offs[name])] + a, capture_output=True, text=True, env=env)
         if not r.stdout.startswith('RET'):

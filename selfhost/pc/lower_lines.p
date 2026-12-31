@@ -887,6 +887,7 @@ fn lowerall !os
     r.u64[i] = s.u64[i]
     i += 1
   end
+  vset(VTXW, n + 1)
   p = 0
   ln = 0
   vset(VSRCLEN, 0)
@@ -898,6 +899,12 @@ fn lowerall !os
     while e u< n
       if lw_raw(e) == 10 break
       e += 1
+    end
+    nx = e + 1
+    tx = tx_line(p, e)
+    if tx != 0
+      p = tx
+      e = vget(VTXW)
     end
     se = p
     while se u< e
@@ -919,8 +926,12 @@ fn lowerall !os
     if h == 0
       lw_copy(p, e)
     end
-    p = e + 1
+    if tx != 0
+      vset(VTXW, tx)
+    end
+    p = nx
   end
+  tx_statics()
   vset(VLOW, 1)
   vset(VLINE, 0)
 endfn

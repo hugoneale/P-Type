@@ -191,10 +191,12 @@ fn errtext e:i64 !os
     call errw 0x2973736572
   end
   if eq e 30
-    ; more than 2000 statics
+    ; more than 8000 statics or 5000 texts
     call errw 0x6168742065726f6d
-    call errw 0x732030303032206e
-    call errw 0x736369746174
+    call errw 0x732030303038206e
+    call errw 0x6f20736369746174
+    call errw 0x7420303030352072
+    call errw 0x73747865
   end
   if eq e 31
     ; a static of size 0 or over 1 GiB
@@ -700,6 +702,19 @@ fn errtext e:i64 !os
     call errw 0x2074692074657320
     call errw 0x742065726f666562
     call errw 0x6b636f6c62206568
+  end
+  if eq e 109
+    ; a text or character that is empty, has no end, or has a \ that means nothing
+    call errw 0x6f20747865742061
+    call errw 0x6361726168632072
+    call errw 0x7461687420726574
+    call errw 0x74706d6520736920
+    call errw 0x6e20736168202c79
+    call errw 0x6f202c646e65206f
+    call errw 0x2061207361682072
+    call errw 0x6d2074616874205c
+    call errw 0x746f6e20736e6165
+    call errw 0x676e6968
   end
 endfn
 ; errors-end

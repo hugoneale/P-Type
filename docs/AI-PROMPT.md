@@ -8,6 +8,7 @@ fn NAME a b s:buf t:buf64 -> i64 !cap  ; untyped params are i64. buf = bytes; bu
   x = a + b * 3                       ; + - * / % & | ^ << >> (>> is logical), unary - ~, parentheses
   y = rotr32(x, 7) ^ min(a, b)        ; ALU ops and min max abs len work as functions; udiv urem sar for unsigned/arith
   v = s[i]                            ; s[i] reads a byte; t[i] a u64; s.u32[i] picks a width; i counts ELEMENTS
+  say("done\n")                       ; a text is a buf of its bytes; 'a' is a number; static NAME "text" names one
   t[i] = v + 1                        ; stores, also t[i] += 1
   x += 1                              ; -= *= /= %= &= |= ^= <<= >>=
   r = other(a, s)                     ; calls; other(a, s) alone is a statement
@@ -24,7 +25,7 @@ const NAME 0xff                       ; top-level constant
 Rules that matter:
 1. Integers are 64-bit and wrap. Literals: decimal, 0x hex, negative ok. Core-form lines (`x = add a b`, `v = ld8 s i`, `if lt a b`) still work and mix freely with compact ones.
 2. A name's scope is its block. A value first assigned inside `if/for/loop` does not exist after `end`. Declare accumulators before the loop.
-3. At most 24 live values per function; the first 10 must hold every `buf`. Declare bufs (params) first.
+3. At most 24 live values per function, and at most five `buf`s live at once.
 4. Every ld/st/slice is bounds-checked and traps on violation; you do not need to check manually. Arithmetic wraps mod 2^64. Divide by zero traps.
 5. Loops: `for i 0 n` re-reads `n` each pass; keep `n = len s` (bytes) or `n = shr (len) 3` (u64 elements) in a variable so the compiler can drop the bounds checks.
 6. Functions may only call functions whose capabilities are a subset of their own. Functions without `!cap` are pure.

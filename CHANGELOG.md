@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Texts in the language (Prism).** `say("ready\n")`, `'a'`, `static NAME "text"`, and in the `p` front end `static NAME embed "file"`.
+  A text is a `buf` over its UTF-8 bytes; equal texts are stored once. The core form is `static NAME hex 68656c6c6f`, a region that
+  starts with contents, understood by the VM, the binary form, native code, bare AArch64, `pca64` and `pc`. `pc` reads texts
+  itself and puts their bytes behind the code. `tests/test_text.py` boots an x86-64 and an AArch64 kernel that print one. A program
+  without texts compiles to the bytes it did before.
+- **A `buf` may be declared anywhere.** The reference refused a buf after ten live values, the rule that most often stopped `pc`'s own
+  source; it now numbers such a function again with its bufs first. At most five bufs live at once, as before. Functions that were
+  accepted before keep their numbering.
 - **`pc` is cut into 27 parts.** `selfhost/pc/*.p`, in the order of `selfhost/pc/PARTS`; `selfhost/join.sh` joins them into `pc.p`, which
   stays in the repository because NeOS and the seed take one file. The seed is byte for byte what it was. A job on the compiler now
   reads the few hundred lines of one part. `selfhost/bootstrap.sh new` puts a changed compiler in place once it reproduces itself.

@@ -32,6 +32,7 @@ def lower(text):
         s = l.strip()
         if l.startswith('fn '): inside = True; pexpr.BUFW.clear()
         elif s == 'endfn': inside = False
+        elif inside and re.match(r'''[^;"']*["']''', s): pass          # a text or a character: pc takes it out itself
         elif inside and s and not s.startswith(';'):
             low = pexpr.lower(s, n)
             if low is not None:

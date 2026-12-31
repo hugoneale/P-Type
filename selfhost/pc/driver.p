@@ -34,7 +34,7 @@ fn mmio1 !os
     call die 29
   end
   k = call vget VNSTA
-  if uge k 2000
+  if uge k 8000
     call die 30
   end
   j = call findsta 1
@@ -441,6 +441,7 @@ fn start !os
     call e4 db
   end
   end
+  call tx_start
   call e1 232
   h = call here
   call e4 0
@@ -620,6 +621,7 @@ fn main -> i64 !os
   call readall
   call lowerall
   call pass1
+  call tx_place
   call vset VCODE HDR
   bare = call vget VBARE
   if ne bare 0
@@ -632,6 +634,7 @@ fn main -> i64 !os
   call start
   call pass2
   call vec_fix
+  call tx_bytes
   call fixcalls
   call elfhdr
   call writeout

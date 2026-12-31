@@ -244,14 +244,27 @@ fn static1 mm:i64 !os
     call mmio1
     ret
   end
+  hx = 0
+  if eq nt 4
+    v = call tv 2
+    if eq v K_HEX
+      hx = 1
+      nt = 3
+    end
+  end
   if ne nt 3
     call die 29
   end
   k = call vget VNSTA
-  if uge k 2000
+  if uge k 8000
     call die 30
   end
-  x = call cval 2
+  x = 0
+  if ne hx 0
+    x = call tx_static k
+  else
+    x = call cval 2
+  end
   if eq x 0
     call die 31
   end
@@ -275,10 +288,12 @@ fn static1 mm:i64 !os
   st64 c b ad
   b = add b 1
   st64 c b x
-  ad = add ad x
-  ad = add ad 15
-  ad = and ad -16
-  call vset VDATA ad
+  if eq hx 0
+    ad = add ad x
+    ad = add ad 15
+    ad = and ad -16
+    call vset VDATA ad
+  end
   k = add k 1
   call vset VNSTA k
 endfn

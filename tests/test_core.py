@@ -3,7 +3,7 @@
 import os, sys, ctypes, mmap, random, signal
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'compiler'))
 from pcore import *
-import px86
+import pcore, px86
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE) if os.path.basename(HERE) == 'tests' else HERE
@@ -116,7 +116,15 @@ rejects('missing final ret', 'fn f n:i64 -> i64\n  x = add n 1\nendfn')
 rejects('wrong arg count', 'fn g a:i64 -> i64\n  ret a\nendfn\nfn f -> i64\n  x = call g 1 2\n  ret x\nendfn')
 rejects('break outside loop', 'fn f\n  break\nendfn')
 rejects('too many live values (25)', 'fn f\n' + ''.join(f'  v{i} = {i}\n' for i in range(25)) + 'endfn')
-rejects('a buf that would sit in a spilled slot', 'fn f s:buf\n' + ''.join(f'  v{i} = {i}\n' for i in range(9)) + '  t = slice s 0 1\nendfn')
+# a buf may be declared after any number of numbers: the parser finds it a register pair. The verifier still refuses one outside the registers.
+late = 'fn f s:buf -> i64\n' + ''.join(f'  v{i} = add {i} 100\n' for i in range(9)) + '  t = slice s 2 3\n  x = ld8 t 1\n' + ''.join(f'  x = add x v{i}\n' for i in range(9)) + '  ret x\nendfn'
+m = parse(late); verify(m)
+check('a buf declared after nine numbers', run_vm(m, 'f', [Buf(bytearray(b'abcdef'))]) == ord('d') + 936)
+rejects('six bufs live at once', 'fn f s:buf\n' + ''.join(f'  t{i} = slice s 0 1\n' for i in range(5)) + 'endfn')
+m = parse('fn f s:buf\n  t = slice s 0 1\nendfn')
+m.funcs[0].body[0] = ('slice', pcore.MAXREG) + m.funcs[0].body[0][2:]
+try: verify(m); check('verifier rejects a buf that sits in a spilled slot', False)
+except PError as e: check('verifier rejects a buf that sits in a spilled slot', 'must live in the first' in str(e), f'({e})')
 caps = open(os.path.join(ROOT, 'examples/caps.p')).read()
 rejects('calling a host fn without declaring its capability',
         'import log.print buf -> i64 !io.log\nfn f s:buf -> i64\n  r = call @log.print s\n  ret r\nendfn')

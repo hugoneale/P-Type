@@ -73,7 +73,7 @@ An access traps unless `i < len / element size`. Constant indexes are checked on
 `call @mod.name args` calls an import. The caller must declare every capability the callee needs.
 
 ## Scoping
-A name first assigned inside a block (`if`, `else`, `loop`, `for`, `while`) ends at that block's `end`. The parser frees its slot for reuse. There are at most 24 live values per function, and every `buf` must be among the first 10.
+A name first assigned inside a block (`if`, `else`, `loop`, `for`, `while`) ends at that block's `end`. The parser frees its slot for reuse. There are at most 24 live values per function. A `buf` counts as two, and must sit in the first 10 slots, so at most five bufs live at once. It may be declared anywhere: when the first ten are taken, the parser numbers the function again with its bufs first.
 
 ## Traps
 Out-of-bounds access, bad slice, divide by zero, `assert`, `trap`, and stack exhaustion stop the task: the VM raises `PTrap`, native x86-64 executes `ud2` (SIGILL), AArch64 `brk` (SIGTRAP). The kernel decides what happens to the task.
@@ -122,6 +122,19 @@ as a function. Any other name followed by `(` is a call.
 **Order and safety.** Operands are evaluated left to right, so a load on the left sees memory as it
 was before a call on the right. Every load and store is bounds-checked exactly as in the core form.
 Temporaries are reused within a statement, so a long expression does not use up the 24 live values.
+
+**Texts and characters.** `'a'` is the number of the character, `"abc"` is a `buf` over those bytes, in any
+place that takes one: `say("ready\n")`, `len("abc")`, `"0123456789abcdef"[d]`. A text holds UTF-8 with no zero at its
+end; the escapes are `\n \t \r \0 \\ \" \'` and `\xHH`. An empty text is an error. Equal texts are one region, and that
+region is an ordinary `static`: writing to it changes it for every use. A text becomes a buf on a line before its
+statement, so inside `while` conditions and loops it costs one address, not a copy.
+
+| written | core form |
+|---|---|
+| `c = 'a'` | `c = 97` |
+| `r = say("ok")` | `_q0 = static _T…` / `r = call say _q0`, and `static _T… hex 6f6b` |
+| `static GREETING "hello"` | `static GREETING hex 68656c6c6f` |
+| `static LOGO embed "logo.bin"` | the bytes of that file; read by `p`, not by `pc` |
 
 **Mixing.** Core-form lines are recognised and left alone, so old code and new code mix in one
 function. The libraries in `lib/` stay in the core form because the self-hosted compiler reads them.
@@ -201,7 +214,7 @@ Every case is a comparison chain; there is no fall-through.
 table SQUARES 0 1 4 9 16 25 36 49
 bytes GREETING "hello"
 ```
-`table` defines `fn SQUARES i:i64 -> i64`; an out-of-range index **traps**. `bytes` does the same per byte and adds the constant `GREETING.len`. Tables compile to a balanced comparison tree (log2 n branches). That is honest and fast enough for small data; for big data pass a `buf` in instead. Real read-only data sections are on the roadmap.
+`table` defines `fn SQUARES i:i64 -> i64`; an out-of-range index **traps**. `bytes` does the same per byte and adds the constant `GREETING.len`. Tables compile to a balanced comparison tree (log2 n branches). That is honest and fast enough for small data; for more data use a `static` with contents (below), whose reads are plain loads.
 
 ## Modules: use
 ```text
@@ -295,7 +308,7 @@ fn bump n:i64 -> i64
   ret v
 endfn
 ```
-A region is just a buf with a fixed address, so globals add no new kind of pointer and no new verifier rule beyond "the region exists". The loader places each region (native code carries an 8-byte address slot per use that the loader fills).
+A region is just a buf with a fixed address, so globals add no new kind of pointer and no new verifier rule beyond "the region exists". `static NAME hex 68656c6c6f` is a region of that many bytes which starts with them instead of zeros; a program built by `pc` carries the bytes behind its code and copies them into place when it starts. The loader places each region (native code carries an 8-byte address slot per use that the loader fills).
 
 ## Direct hardware access (needs `!hw`)
 | form | meaning |

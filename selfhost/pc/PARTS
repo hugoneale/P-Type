@@ -4,6 +4,7 @@ lower_text.p      compact form: reading a line, writing the lowered one, tempora
 lower_tokens.p    compact form: cutting an expression into tokens
 lower_expr.p      compact form: expressions
 lower_lines.p     compact form: statements, and `lowerall`, which runs over the source
+texts.p           texts and characters: out of the line, into statics, into the image
 errors.p          cells, printing numbers and packed letters
 errwords.p        the words of every error; written by tools/gen_pcerr.py
 report.p          `die`: the message and the line it is about

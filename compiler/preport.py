@@ -36,7 +36,7 @@ CATALOG = {
     'E-CAPS': (r'needs capability', 'The caller does not hold a capability its callee needs.', ['add `!cap` to the caller, or do not call it']),
     'E-NO-RET': (r'must end with ret or trap', 'An i64 function can fall off its end.', ['finish with `ret x` or `trap`']),
     'E-SLOTS': (r'too many live values', 'More than 24 values are live at once.', ['reuse names', 'end blocks earlier', 'split the function']),
-    'E-BUF-SLOT': (r'buf must be among', 'Buffers must be declared first (the first 10 slots).', ['put buf parameters first']),
+    'E-BUF-SLOT': (r'buf must be among', 'At most five buffers can be live at once.', ['end a block or reuse a buffer name']),
     'E-SYNTAX': (r'cannot parse|malformed|unexpected', 'The line does not match any statement form.', ['see docs/LANGUAGE.md or AI-PROMPT.md']),
     'E-MODULE': (r'module not found|private to module', 'A `use` could not be resolved or reaches a private name.', ['ppm add NAME', 'check the module path']),
 }

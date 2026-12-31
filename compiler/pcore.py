@@ -96,9 +96,10 @@ class Sig:
 
 
 class Region:
-    """a fixed memory region: kind 'static' (zeroed program data) or 'mmio' (device memory at a physical base, needs !hw)"""
-    def __init__(self, kind, name, size, base=0):
-        self.kind, self.name, self.size, self.base = kind, name, size, base
+    """a fixed memory region: kind 'static' (program data: zeroed, or starting with the bytes `init`, which then fill it) or 'mmio'
+    (device memory at a physical base, needs !hw)"""
+    def __init__(self, kind, name, size, base=0, init=None):
+        self.kind, self.name, self.size, self.base, self.init = kind, name, size, base, init
 
 
 class SigT:
@@ -293,14 +294,27 @@ def expand_sugar(lines):
     return out
 
 
+class BufSlot(PError):
+    """no register pair is free for a buf in function number fn"""
+    def __init__(self, msg, fn): super().__init__(msg); self.fn = fn
+
+
+FORCE_LOW = ()                                 # for tests: number these functions bufs first from the start
+
+
 def parse(src):
+    low = set(FORCE_LOW)                       # functions whose bufs did not find room in the registers: numbered again, bufs first
     try:
-        return _parse(src)
+        while True:
+            try: return _parse(src, low)
+            except BufSlot as e:
+                if e.fn in low: raise PError(str(e))
+                low.add(e.fn)
     except (IndexError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise PError(f"malformed program ({type(e).__name__}): a statement is incomplete or has the wrong shape; check the line against the grammar in the AI quickstart")
 
 
-def _parse(src):
+def _parse(src, low=()):
     mod, pending = Module(), []
     lines = [(n, tokens(l)) for n, l in enumerate(src.splitlines(), 1)]
     lines = expand_sugar(expand_narrow([(n, t) for n, t in lines if t]))
@@ -311,6 +325,10 @@ def _parse(src):
         if t[0] == 'import':
             s, _ = parse_sig(t, n, 'import')
             mod.imports.append(s)
+        elif t[0] == 'static' and len(t) == 4 and t[2] == 'hex':
+            if not re.fullmatch(r'([0-9a-fA-F]{2})+', t[3]): raise PError(f"line {n}: static NAME hex: two hex digits for each byte")
+            if mod.region(t[1]) is not None: raise PError(f"line {n}: duplicate region '{t[1]}'")
+            d = bytes.fromhex(t[3]); mod.regions.append(Region('static', t[1], len(d), 0, d))
         elif t[0] == 'static':
             if len(t) != 3 or not re.fullmatch(r'(0x[0-9a-fA-F]+|\d+)', t[2]) or not (0 < int(t[2], 0) <= 1 << 30):
                 raise PError(f"line {n}: static needs: static NAME SIZE (1 byte to 1 GiB)")
@@ -348,12 +366,24 @@ def _parse(src):
     fi = -1
     sym = scopes = None
     nslots = 0
+    params = False
 
     def declare(name, ty, n):
         nonlocal nslots
         need = 2 if ty == 'b' else 1
+        if fi in low and cur is not None and not params:
+            # bufs take the lowest free pair of registers, numbers stay out of the registers while there is room elsewhere
+            used = {s + d for s, y in sym.values() for d in range(2 if y == 'b' else 1)}
+            free = [s for s in range(MAXSLOT) if s not in used]
+            if ty == 'b': at = next((s for s in free if s + 1 in free and s + 1 < MAXREG), None)
+            else: at = next((s for s in free if s >= MAXREG), free[-1] if free else None)
+            if at is None:
+                raise PError(f"line {n}: " + ("too many bufs live at once: a buf must be among the first 10 live values, so five at most (end a block or reuse a name)" if ty == 'b'
+                                              else f"too many live values (max {MAXSLOT}); end a block or reuse a name"))
+            sym[name] = (at, ty); scopes[-1].append(name); cur.decls.append((at, name, n))
+            return at
         if ty == 'b' and nslots + 2 > MAXREG:
-            raise PError(f"line {n}: a buf must be among the first {MAXREG} live values (declare it earlier or end a block)")
+            raise BufSlot(f"line {n}: a buf must be among the first {MAXREG} live values (declare it earlier or end a block)", fi)
         if nslots + need > MAXSLOT:
             raise PError(f"line {n}: too many live values (max {MAXSLOT}); end a block or reuse a name")
         sym[name] = (nslots, ty)
@@ -402,8 +432,10 @@ def _parse(src):
             fi += 1
             cur = mod.funcs[fi]
             sym, scopes, nslots = {}, [[]], 0
+            params = True
             for nm, ty in zip(pending[fi], cur.params):
                 declare(nm, ty, n)
+            params = False
             blocks = []
             continue
         if cur is None:
@@ -661,6 +693,8 @@ def verify(mod, grant=None):
         for r in mod.regions:
             if r.kind not in ('static', 'mmio') or not (0 < r.size <= 1 << 30) or not (0 <= r.base < 1 << 64):
                 raise PError(f"region {r.name}: bad kind or size")
+            if r.init is not None and (r.kind != 'static' or len(r.init) != r.size):
+                raise PError(f"region {r.name}: its contents do not fill it")
         for S in mod.sigs:
             for m in S.members:
                 F = mod.funcs[m]
@@ -1022,7 +1056,7 @@ def encode(mod):
     if v2:
         out += uvar(len(mod.regions))
         for r in mod.regions:
-            out += bytes([0 if r.kind == 'static' else 1]) + uvar(len(r.name)) + r.name.encode() + uvar(r.size) + uvar(r.base)
+            out += bytes([2 if r.init is not None else 0 if r.kind == 'static' else 1]) + uvar(len(r.name)) + r.name.encode() + uvar(r.size) + uvar(r.base) + (r.init or b'')
         out += uvar(len(mod.sigs))
         for S in mod.sigs:
             out += uvar(len(S.name)) + S.name.encode() + bytes([len(S.params)]) + bytes(1 if t == 'b' else 0 for t in S.params)
@@ -1139,10 +1173,14 @@ def decode(buf):
             n, p = rvar(buf, p)
             for _ in range(n):
                 kind = buf[p]; p += 1
-                if kind > 1: raise PError("bad region kind")
+                if kind > 2: raise PError("bad region kind")
                 ln, p = rvar(buf, p); name = buf[p:p + ln].decode(); p += ln
                 size, p = rvar(buf, p); base, p = rvar(buf, p)
-                mod.regions.append(Region('static' if kind == 0 else 'mmio', name, size, base))
+                init = None
+                if kind == 2:
+                    init = bytes(buf[p:p + size]); p += size
+                    if len(init) != size: raise PError("a static's contents are cut short")
+                mod.regions.append(Region('mmio' if kind == 1 else 'static', name, size, base, init))
             n, p = rvar(buf, p)
             for _ in range(n):
                 ln, p = rvar(buf, p); name = buf[p:p + ln].decode(); p += ln
@@ -1174,7 +1212,7 @@ def run_vm(mod, name, args, host=None, fuel=10_000_000, depth_limit=200, hook=No
     plans = {}
     if not hasattr(mod, 'vm_regions') or len(mod.vm_regions) != len(mod.regions):
         mk = host.get('__mmio__', lambda r: bytearray(r.size))
-        mod.vm_regions = [bytearray(r.size) if r.kind == 'static' else mk(r) for r in mod.regions]
+        mod.vm_regions = [bytearray(r.init or r.size) if r.kind == 'static' else mk(r) for r in mod.regions]
     threads = {}
     if 'thread.spawn' not in host:           # the VM runs a spawned task to completion at once: a valid serialisation
         def _spawn(h, a, b):

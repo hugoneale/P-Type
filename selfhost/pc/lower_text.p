@@ -23,6 +23,15 @@ const VLAP 72
 const VLWN 73
 const VNVFX 74
 const VNDEAD 75
+; texts: how many, the next free place behind RAW's input, where tx_byte stopped; statics with contents: how many, where the first
+; lies, bytes in all, the hole for the address of their bytes
+const VNTX 76
+const VTXW 77
+const VTXP 78
+const VNTXI 79
+const VTXA 80
+const VTXN 81
+const VTXH 82
 static RAW 16777216
 static LMAP 16777216
 static LS 262144

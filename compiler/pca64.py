@@ -132,6 +132,7 @@ class Prog:
         self.consts, self.fns, self.fnlist = {}, {}, []
         self.statics, self.stalist = {}, []      # name -> (kind, addr-or-offset, size)
         self.dsize = 0
+        self.init = []                           # (name, bytes): statics that start with contents, `static NAME hex 6162`
 
 
 def tokens(line):
@@ -161,6 +162,12 @@ def parse(src):
             v = cval(P, t[2], n)
             if t[1] in P.consts and P.consts[t[1]] != v: raise Err(f"const '{t[1]}' has two values", n)
             P.consts[t[1]] = v
+        elif k == 'static' and len(t) == 4 and t[2] == 'hex':
+            if t[1] in P.statics: raise Err(f"duplicate static '{t[1]}'", n)
+            try: d = bytes.fromhex(t[3])
+            except ValueError: d = b''
+            if not d: raise Err("static NAME hex: two hex digits for each byte", n)
+            P.statics[t[1]] = ('static', None, len(d)); P.stalist.append(t[1]); P.init.append((t[1], d))
         elif k == 'static':
             if len(t) != 3: raise Err("static NAME SIZE", n)
             x = cval(P, t[2], n)
@@ -1142,30 +1149,47 @@ def build(src, base=0x40080000, stack=0x40000):
         if P.target != 'bare' or m.params: raise Err("main takes nothing and returns a number", m.line)
     if P.target is None: raise Err("the first line must be: target bare | target user  (Linux programs are x86-64 only: use pc)")
     user = P.target == 'user'
+    # statics with contents lie behind all others, in one piece. Their bytes follow the code, and the start copies them over
+    first, blob = P.dsize, bytearray()
+    for nm, d in P.init:
+        P.statics[nm] = ('static', first + len(blob), len(d)); blob += d + bytes(-len(d) % 16)
+    P.dsize += len(blob)
+    def copy_texts(a, src, dst):
+        if not blob: return
+        for r, v in ((1, src), (2, dst), (3, dst + len(blob))):         # always three words each: the length does not hang on the address
+            for h in range(3): a.e((0xD2800000 if h == 0 else 0xF2800000) | (h << 21) | (((v >> (16 * h)) & 0xFFFF) << 5) | r)
+        a.label('texts')
+        a.e(0xA8C10000 | (5 << 10) | (1 << 5) | 4)                      # ldp x4, x5, [x1], #16
+        a.e(0xA8810000 | (5 << 10) | (2 << 5) | 4)                      # stp x4, x5, [x2], #16
+        a.e(0xEB000000 | (3 << 16) | (2 << 5) | 31)                     # cmp x2, x3
+        a.bcond(3, 'texts')                                             # b.lo
     nstat = 3 if user else 2
     words, callfix, addrfix = compile_fns(P, nstat)
     if user:
         cbase = UBASE + 32
-        if 4 * len(words) + 64 > 0xff000: raise Err("more than 1 MiB of code in a user program")
+        if 4 * len(words) + 256 + len(blob) > 0xff000: raise Err("more than 1 MiB of code in a user program")
         dbase = UDATA + 16                # the first word of the data area is the stack limit, as with pc
         dend = dbase + P.dsize
         if dend - UDATA > 0x8000000: raise Err("more than 128 MiB of statics in a user program")
-        pre = Asm(cbase)
-        pre.e(0x910003E0 | T0)                                          # mov x16, sp
-        pre.e(0xD1400000 | ((USTK >> 12) << 10) | (T0 << 5) | T0)       # sub x16, x16, #USTK
-        pre.mov_imm(T1, UDATA); pre.e(str_(T0, T1, 0))
-        pre.label('call'); pre.e(0x94000000)                            # bl main
-        pre.e(0xAA0003E0 | SYSARGS[0]); pre.mov_imm(SYSNR, 0); pre.e(0xD4000001 | (0x80 << 5))   # exit(result)
-        pre.label('spin'); pre.b('spin')
-        calli = pre.labels['call']
-        stub = pre.resolve()
+        def start(text):
+            pre = Asm(cbase)
+            pre.e(0x910003E0 | T0)                                      # mov x16, sp
+            pre.e(0xD1400000 | ((USTK >> 12) << 10) | (T0 << 5) | T0)   # sub x16, x16, #USTK
+            pre.mov_imm(T1, UDATA); pre.e(str_(T0, T1, 0))
+            copy_texts(pre, text, dbase + first)
+            pre.label('call'); pre.e(0x94000000)                        # bl main
+            pre.e(0xAA0003E0 | SYSARGS[0]); pre.mov_imm(SYSNR, 0); pre.e(0xD4000001 | (0x80 << 5))   # exit(result)
+            pre.label('spin'); pre.b('spin')
+            return pre.labels['call'], pre.resolve()
+        calli, stub = start(0)
+        calli, stub = start(cbase + len(stub) + 4 * len(words))         # the text follows the code
         nstub = len(stub) // 4
         fbase = cbase + 4 * nstub
     else:
         cbase = base + CODE_OFF
         nstub = 0
         fbase = cbase
-        dbase = (cbase + 4 * len(words) + 0xFFF) & ~0xFFF
+        dbase = (cbase + 4 * len(words) + len(blob) + 0xFFF) & ~0xFFF
         dend = (dbase + P.dsize + 15) & ~15
     faddr = {f.name: fbase + 4 * f.off for f in P.fnlist}
     saddr = {nm: (dbase + v[1] if v[0] == 'static' else v[1]) for nm, v in P.statics.items()}
@@ -1186,7 +1210,7 @@ def build(src, base=0x40080000, stack=0x40000):
     mp += [f"{a:016x} static {n} {P.statics[n][2]}" for n, a in sorted(saddr.items(), key=lambda x: x[1])]
     mp += [f"{dbase:016x} =data", f"{dend:016x} =dataend", f"{dataend:016x} =end"]
     if user:
-        img = bytearray(32) + bytearray(stub) + code
+        img = bytearray(32) + bytearray(stub) + code + blob
         w = 0x94000000 | (((faddr['main'] - (cbase + 4 * calli)) >> 2) & 0x3FFFFFF)
         img[32 + 4 * calli:36 + 4 * calli] = struct.pack('<I', w)
         ncode = len(img)
@@ -1219,6 +1243,7 @@ def build(src, base=0x40080000, stack=0x40000):
     a.e(0xEB000000 | (2 << 16) | (1 << 5) | 31)
     a.bcond(3, 'zero')                                        # b.lo zero
     a.label('zeroed')
+    copy_texts(a, cbase + 4 * len(words), dbase + first)
     a.mov_imm(1, cell); a.e(str_(19, 1, 0))                   # remember the device tree address
     a.bl_abs(faddr['main'])
     a.label('hang'); a.e(0xD503207F); a.b('hang')             # wfi; b hang
@@ -1288,7 +1313,7 @@ def build(src, base=0x40080000, stack=0x40000):
         v.e(0xD2800000 | (k << 5) | 1)                        # mov x1, #k
         v.e(0x14000000 | (((base + COMMON_OFF - v.pc()) >> 2) & 0x3FFFFFF))
         vec += v.resolve().ljust(0x80, b'\0')
-    out = bytearray(CODE_OFF) + code
+    out = bytearray(CODE_OFF) + code + blob
     out[0:64] = struct.pack('<IIQQQQQQII', 0x14000000 | (STUB_OFF >> 2), 0xD503201F, base & 0x1FFFFF, dataend - base, 0, dbase, dend, 0, 0x644D5241, 0)
     out[STUB_OFF:STUB_OFF + len(stub)] = stub
     out[CELL_OFF + 16:CELL_OFF + 16 + len(apstub)] = apstub

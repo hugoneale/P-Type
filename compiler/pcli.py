@@ -96,6 +96,7 @@ class Native:
         self.regions = []
         for r in mod.regions:
             m = mmap.mmap(-1, (r.size + 4095) // 4096 * 4096, prot=3)          # page aligned, zeroed
+            if r.init: m[:r.size] = r.init
             self.regions.append(m)
         for at, ri in px86.compile_module.regions:
             self.mm[at:at + 8] = struct.pack('<Q', ctypes.addressof(ctypes.c_char.from_buffer(self.regions[ri])))
@@ -412,7 +413,7 @@ def main(argv):
             regs = getattr(be.compile_module, 'regions', [])
             open(out, 'wb').write(code)
             open(out + '.map', 'w').write(''.join(f'fn {n} {o}\n' for n, o in offs.items()) + ''.join(f'limit {o}\n' for o in be.compile_module.patches)
-                                          + ''.join(f'region {o} {mod.regions[r].size} {mod.regions[r].kind} {mod.regions[r].base:#x}\n' for o, r in regs))
+                                          + ''.join(f'region {o} {mod.regions[r].size} {mod.regions[r].kind} {mod.regions[r].base:#x}' + (f' hex {mod.regions[r].init.hex()}' if mod.regions[r].init else '') + '\n' for o, r in regs))
             open(out + '.pbin', 'wb').write(encode(mod)); print(f'wrote {out}: {len(code)} bytes {tgt} + {out}.map + {out}.pbin (portable)')
         else:
             print(f'unknown target {tgt!r}; see: p targets'); return 1

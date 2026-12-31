@@ -20,6 +20,7 @@ There are two compilers, and a change to the language usually has to be made in 
 | Optimiser | `popt.py`, `plearn.py`, `ptune.py` (`docs/OPTIMISATION.md`) | `tests/test_opt.py` |
 | x86-64, AArch64, RISC-V back ends | `px86.py` (54 KB), `pa64.py`, `pa64bare.py`, `prv64.py` | `tests/test_core.py`, `tests/test_float.py`, `tests/test_a64.py` |
 | Compact P-Type in `pc` | `selfhost/pc/lower_*.p` | `tests/test_pc_compact.py` |
+| Texts and characters | `ppre.py` (`literals`), `selfhost/pc/texts.p` | `tests/test_text.py` |
 | Floating point in `pc` | `selfhost/pc/float.p` | `tests/test_pc_float.py` |
 | Bulk vector operations in `pc` | `compiler/rt/x86_64.asm`, then `tools/build_rt.py`, `tools/gen_pcrt.py` and `selfhost/bootstrap.sh new` | `tests/test_pc_vec.py`, `tests/test_p7.py` |
 | The words of `pc`'s errors | `selfhost/errors.txt`, then `tools/gen_pcerr.py` and `selfhost/bootstrap.sh new` | `tests/test_pc_compact.py` |
@@ -46,6 +47,7 @@ parts joined (`selfhost/join.sh`, which `bootstrap.sh` runs), kept because NeOS 
 | `lower_tokens.p` | compact form: cutting an expression into tokens |
 | `lower_expr.p` | compact form: expressions |
 | `lower_lines.p` | compact form: statements, and `lowerall`, which runs over the source |
+| `texts.p` | texts and characters: taking them out of a line, and the bytes behind the code |
 | `errors.p` | cells, printing numbers and packed letters |
 | `errwords.p` | the words of every error; written by tools/gen_pcerr.py |
 | `report.p` | `die`: the message and the line it is about |

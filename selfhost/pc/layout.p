@@ -134,6 +134,7 @@ const K_AXCHG 0x6768637861
 const K_ACAS 0x73616361
 const K_USER 0x72657375
 const K_MAP 0x70616d
+const K_HEX 0x786568
 ; ---------------------------------------------------------------- layout
 const CODEVA 0x400000
 const DATAVA 0x10000000
@@ -216,7 +217,7 @@ const VMAPFD 60
 ; loops only one of INLMIN statements, where a copy is about as long as a call
 const INLMAX 24
 const INLMIN 8
-; capacities: 16 MiB of source, 16 MiB of code (a bare image may fill 15 of them), 8000 functions, 16000 constants, 2000 statics, 64000 call sites
+; capacities: 16 MiB of source, 16 MiB of code (a bare image may fill 15 of them), 8000 functions, 16000 constants, 8000 statics, 64000 call sites
 static SRC 16777216
 static OUT 16777216
 static V 1024
@@ -226,14 +227,16 @@ static DEAD 65536
 static TOK 256
 static FNT 786432
 static CON 262144
-static STA 65536
-static LOC 32768
+static STA 262144
+static TXL 131072
+static TXI 131072
+static LOC 65536
 static BLK 32768
 static BRK 262144
 static CFX 1048576
 static CAP 1024
 static NUMB 64
-static MKIND 2048
+static MKIND 8192
 ; register candidates of the current function, 32 words a name (see `prescan`); 4 words a slot: register + 1, shifted-length registers,
 ; constant flag, constant value; code positions of the function's out-of-line traps
 static CAND 524288

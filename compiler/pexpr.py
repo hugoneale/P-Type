@@ -169,7 +169,7 @@ def fn_line(s):
     t = s.split()
     out, ret = t[:2], False
     for x in t[2:]:
-        if ret or x == '->' or x.startswith('!'):
+        if ret or x == '->' or x.startswith('!') or x in ('isr', 'esr'):     # isr, esr: the marks of an interrupt function
             ret = ret or x == '->'
             out.append(x); continue
         if ':' not in x:
@@ -256,6 +256,11 @@ def lower(s, n):
             p = P(lex(idx, n), n, out, temps); ix = p.val(p.expr())
             if op != '=':
                 cur = P([], n, out, temps).emit(None, f'ld{w} {buf} {ix}')
+                if len(temps) > 1: temps[1].discard(ix)          # the store below reads the index again: its temporary is
+                if cur == ix:                                    # not free yet, and the value read may not take its place
+                    out.pop(); temps[0] = max(temps[0], int(ix[2:]) + 1) if re.match(r'^_t\d+$', ix) else temps[0]
+                    cur = f'_t{temps[0]}'; temps[0] += 1
+                    out.append(f'{cur} = ld{w} {buf} {ix}')
                 rhs = f'{cur} {COMPOUND[op]} ({rhs})'
             q = P(lex(rhs, n), n, out, temps); v = q.val(q.expr())
             if q.peek() is not None: raise PError(f"line {n}: unexpected '{q.peek()}' in the stored value")

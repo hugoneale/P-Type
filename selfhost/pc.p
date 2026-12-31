@@ -228,6 +228,1913 @@ static CALLT 32768
 static EPAR 256
 static MAPB 65536
 
+; ---------------------------------------------------------------- compact P-Type: lowered to core lines before pass 1
+; The source is read into RAW. `lowerall` copies it to SRC a line at a time; a line in the compact form (a + b * c, s[i], f(x),
+; if a < b, x += 1, ret a + b, while, `if COND break`, `for i 0 len(s)`, untyped parameters) is written as the core lines it
+; stands for, and every other line as it is. The two passes then read SRC and never see the compact form. The rules are those
+; of the reference front end (compiler/pexpr.py), line for line, so the same file means the same in both compilers. LMAP keeps
+; the input line of every output line, for error messages.
+; This section is written in the compact form itself: the seed lowers it when it compiles pc.p. The rest of pc.p is still in the
+; core form, and `p raise` can bring it over (tests/test_raise.py shows the raised compiler writes the same seed).
+; A piece of text being built lives in the arena LS; a node is one integer: kind << 56 (0 a ready value, 1 an operation not yet
+; placed anywhere) | start << 20 | length.
+const VRAWLEN 61
+const VLSP 62
+const VLTN 63
+const VLFREE 64
+const VLTI 65
+const VLTE 66
+const VLOUT 67
+const VLOW 68
+const VLLN 69
+const VLNBW 70
+const VLNT 71
+const VLAP 72
+const VLWN 73
+static RAW 16777216
+static LMAP 16777216
+static LS 262144
+static LT 16384
+static LWT 8192
+static LBW 256
+static LARG 2048
+
+fn lw_raw i:i64 -> i64
+  r = static RAW
+  ret r[i]
+endfn
+
+; the byte at p, or 0 at or after e
+fn lw_at p:i64 e:i64 -> i64
+  if p u>= e
+    ret 0
+  end
+  ret lw_raw(p)
+endfn
+
+; RAW[a .. a+n) packed little-endian into one integer (n <= 8), else -1
+fn lw_pack a:i64 n:i64 -> i64
+  r = static RAW
+  x = -1
+  if n u<= 8
+    x = 0
+    for j 0 n
+      x = x | (r[a + j] << (j * 8))
+    end
+  end
+  ret x
+endfn
+
+fn lw_digit c:i64 -> i64
+  if c u< 48
+    ret 0
+  end
+  if c u> 57
+    ret 0
+  end
+  ret 1
+endfn
+
+fn lw_hex c:i64 -> i64
+  if lw_digit(c) != 0
+    ret 1
+  end
+  d = c | 32
+  if d u< 97
+    ret 0
+  end
+  if d u> 102
+    ret 0
+  end
+  ret 1
+endfn
+
+; a letter, _ or $: what a name may begin with
+fn lw_alpha c:i64 -> i64
+  if c == 95
+    ret 1
+  end
+  if c == 36
+    ret 1
+  end
+  d = c | 32
+  if d u< 97
+    ret 0
+  end
+  if d u> 122
+    ret 0
+  end
+  ret 1
+endfn
+
+; a letter, a digit or _ (the \w of the reference)
+fn lw_word c:i64 -> i64
+  if lw_digit(c) != 0
+    ret 1
+  end
+  if c == 36
+    ret 0
+  end
+  ret lw_alpha(c)
+endfn
+
+; what a name may go on with: \w . $
+fn lw_namec c:i64 -> i64
+  if c == 46
+    ret 1
+  end
+  if c == 36
+    ret 1
+  end
+  ret lw_word(c)
+endfn
+
+fn lw_space c:i64 -> i64
+  if c == 32
+    ret 1
+  end
+  if c == 9
+    ret 1
+  end
+  if c == 13
+    ret 1
+  end
+  if c == 12
+    ret 1
+  end
+  if c == 11
+    ret 1
+  end
+  ret 0
+endfn
+
+; ---- output: SRC and the line map
+fn lw_oc c:i64 !os
+  s = static SRC
+  p = vget(VSRCLEN)
+  if p u>= 16777216
+    die(80)
+  end
+  s[p] = c
+  vset(VSRCLEN, p + 1)
+endfn
+
+fn lw_onl !os
+  m = static LMAP
+  k = vget(VLOUT)
+  if k u>= 4194304
+    die(80)
+  end
+  m.u32[k] = vget(VLLN)
+  vset(VLOUT, k + 1)
+  lw_oc(10)
+endfn
+
+; the input line RAW[a .. e) as it is
+fn lw_copy a:i64 e:i64 !os
+  r = static RAW
+  s = static SRC
+  p = vget(VSRCLEN)
+  if p + (e - a) u>= 16777216
+    die(80)
+  end
+  i = a
+  while i u< e
+    s[p] = r[i]
+    p += 1
+    i += 1
+  end
+  vset(VSRCLEN, p)
+  lw_onl()
+endfn
+
+; ---- the arena
+fn lw_sc c:i64 !os
+  l = static LS
+  p = vget(VLSP)
+  if p u>= 262144
+    die(101)
+  end
+  l[p] = c
+  vset(VLSP, p + 1)
+endfn
+
+; the bytes of w, lowest first, up to its first zero byte: a short word such as `add ` kept in a number
+fn lw_sw w:i64 !os
+  x = w
+  while x != 0
+    lw_sc(x & 255)
+    x = x >> 8
+  end
+endfn
+
+fn lw_sraw a:i64 n:i64 !os
+  for i 0 n
+    lw_sc(lw_raw(a + i))
+  end
+endfn
+
+fn lw_sn n:i64 !os
+  if n u>= 10
+    lw_sn(udiv(n, 10))
+  end
+  lw_sc(48 + urem(n, 10))
+endfn
+
+fn lw_mk k:i64 a:i64 -> i64
+  ret (k << 56) | (a << 20) | (vget(VLSP) - a)
+endfn
+
+fn lw_nstart x:i64 -> i64
+  ret (x >> 20) & 0xfffffffff
+endfn
+
+fn lw_nlen x:i64 -> i64
+  ret x & 0xfffff
+endfn
+
+; the text of node x once more, at the end of the arena
+fn lw_snode x:i64 !os
+  l = static LS
+  a = lw_nstart(x)
+  n = lw_nlen(x)
+  for i 0 n
+    lw_sc(l[a + i])
+  end
+endfn
+
+; node x as one output line
+fn lw_oline x:i64 !os
+  l = static LS
+  a = lw_nstart(x)
+  n = lw_nlen(x)
+  for i 0 n
+    lw_oc(l[a + i])
+  end
+  lw_onl()
+endfn
+
+; a short word as one output line
+fn lw_oword w:i64 !os
+  s = vget(VLSP)
+  lw_sw(w)
+  lw_oline(lw_mk(0, s))
+endfn
+
+; ---- temporaries: _t0, _t1, ... A temporary whose value was consumed is free again, lowest number first
+fn lw_treset
+  vset(VLTN, 0)
+  vset(VLFREE, 0)
+endfn
+
+fn lw_tmp -> i64 !os
+  f = vget(VLFREE)
+  k = 0
+  if f != 0
+    while ((f >> k) & 1) == 0
+      k += 1
+    end
+    vset(VLFREE, f ^ (1 << k))
+  else
+    k = vget(VLTN)
+    if k u>= 62
+      die(102)
+    end
+    vset(VLTN, k + 1)
+  end
+  s = vget(VLSP)
+  lw_sw(0x745f)
+  lw_sn(k)
+  ret lw_mk(0, s)
+endfn
+
+; the temporaries among the operands of the operation text x (every word after the first), as a set of bits
+fn lw_tops x:i64 -> i64
+  l = static LS
+  a = lw_nstart(x)
+  e = a + lw_nlen(x)
+  m = 0
+  p = a
+  first = 1
+  while p u< e
+    while p u< e
+      if l[p] != 32 break
+      p += 1
+    end
+    q = p
+    while q u< e
+      if l[q] == 32 break
+      q += 1
+    end
+    if first == 0
+      if q - p u>= 3
+        if l[p] == 95
+          if l[p + 1] == 116
+            k = 0
+            ok = 1
+            for j p+2 q
+              d = l[j]
+              if d u< 48
+                ok = 0
+              end
+              if d u> 57
+                ok = 0
+              end
+              k = k * 10 + (d - 48)
+            end
+            if ok != 0
+              if k u< 62
+                m = m | (1 << k)
+              end
+            end
+          end
+        end
+      end
+    end
+    first = 0
+    p = q
+  end
+  ret m
+endfn
+
+; 1 when the operation text x is a call
+fn lw_iscall x:i64 -> i64
+  l = static LS
+  a = lw_nstart(x)
+  if lw_nlen(x) u< 5
+    ret 0
+  end
+  w = l[a] | (l[a + 1] << 8) | (l[a + 2] << 16) | (l[a + 3] << 24) | (l[a + 4] << 32)
+  if w == 0x206c6c6163
+    ret 1
+  end
+  ret 0
+endfn
+
+; `dest = operation` as an output line; dest 0 asks for a temporary. Returns the value node that now holds the result
+fn lw_emit dest:i64 x:i64 -> i64 !os
+  ops = lw_tops(x)
+  d = dest
+  if lw_iscall(x) != 0
+    ; a call's result gets a fresh temporary: an argument's would look live across the call
+    if d == 0
+      d = lw_tmp()
+    end
+    vset(VLFREE, vget(VLFREE) | ops)
+  else
+    vset(VLFREE, vget(VLFREE) | ops)
+    if d == 0
+      d = lw_tmp()
+    end
+  end
+  s = vget(VLSP)
+  lw_snode(d)
+  lw_sw(0x203d20)
+  lw_snode(x)
+  lw_oline(lw_mk(0, s))
+  ret d
+endfn
+
+; a node as a ready value: an operation is placed in dest (or a temporary) first
+fn lw_val x:i64 dest:i64 -> i64 !os
+  if (x >> 56) != 0
+    ret lw_emit(dest, x)
+  end
+  if dest == 0
+    ret x
+  end
+  s = vget(VLSP)
+  lw_snode(dest)
+  lw_sw(0x203d20)
+  lw_snode(x)
+  lw_oline(lw_mk(0, s))
+  ret dest
+endfn
+
+; ---- tokens of a compact expression: LT holds start and length of each
+fn lw_tstart i:i64 -> i64
+  t = static LT
+  ret t.u32[i * 2]
+endfn
+
+fn lw_tlen i:i64 -> i64
+  t = static LT
+  ret t.u32[i * 2 + 1]
+endfn
+
+fn lw_tv i:i64 -> i64
+  ret lw_pack(lw_tstart(i), lw_tlen(i))
+endfn
+
+; the length of the token that begins at p (before e); 0 when nothing can begin there
+fn lw_toklen p:i64 e:i64 -> i64
+  c = lw_raw(p)
+  c1 = lw_at(p + 1, e)
+  c2 = lw_at(p + 2, e)
+  q = p
+  if c == 48
+    if c1 == 120
+      if lw_hex(c2) != 0
+        q = p + 2
+        while lw_hex(lw_at(q, e)) != 0
+          q += 1
+        end
+        ret q - p
+      end
+    end
+  end
+  if lw_digit(c) != 0
+    while lw_digit(lw_at(q, e)) != 0
+      q += 1
+    end
+    ret q - p
+  end
+  ; u< u<= u> u>=
+  if c == 117
+    if (c1 | 2) == 62
+      if c2 == 61
+        ret 3
+      end
+      ret 2
+    end
+  end
+  ; <<= >>= << >>
+  if (c | 2) == 62
+    if c1 == c
+      if c2 == 61
+        ret 3
+      end
+      ret 2
+    end
+  end
+  ; an operation with = behind it, and == != <= >=
+  if c1 == 61
+    if lw_binch(c) != 0
+      ret 2
+    end
+    if c == 61
+      ret 2
+    end
+    if c == 33
+      ret 2
+    end
+    if (c | 2) == 62
+      ret 2
+    end
+  end
+  if lw_alpha(c) != 0
+    while lw_namec(lw_at(q, e)) != 0
+      q += 1
+    end
+    ret q - p
+  end
+  if lw_binch(c) != 0
+    ret 1
+  end
+  if c == 126
+    ret 1
+  end
+  if c == 40
+    ret 1
+  end
+  if c == 41
+    ret 1
+  end
+  if c == 91
+    ret 1
+  end
+  if c == 93
+    ret 1
+  end
+  if c == 44
+    ret 1
+  end
+  if (c | 2) == 62
+    ret 1
+  end
+  if c == 61
+    ret 1
+  end
+  ret 0
+endfn
+
+; one of - + * / % & | ^
+fn lw_binch c:i64 -> i64
+  if c == 45
+    ret 1
+  end
+  if c == 43
+    ret 1
+  end
+  if c == 42
+    ret 1
+  end
+  if c == 47
+    ret 1
+  end
+  if c == 37
+    ret 1
+  end
+  if c == 38
+    ret 1
+  end
+  if c == 124
+    ret 1
+  end
+  if c == 94
+    ret 1
+  end
+  ret 0
+endfn
+
+; RAW[a .. e) as tokens after the ones there are; the parser is set to read exactly these
+fn lw_lex a:i64 e:i64 !os
+  t = static LT
+  n = vget(VLNT)
+  vset(VLTI, n)
+  p = a
+  loop
+    while lw_space(lw_at(p, e)) != 0
+      p += 1
+    end
+    if p u>= e break
+    k = lw_toklen(p, e)
+    if k == 0
+      die(100)
+    end
+    if n u>= 2040
+      die(101)
+    end
+    t.u32[n * 2] = p
+    t.u32[n * 2 + 1] = k
+    n += 1
+    p += k
+  end
+  vset(VLNT, n)
+  vset(VLTE, n)
+endfn
+
+; the next token, or -1
+fn lw_peek -> i64
+  i = vget(VLTI)
+  if i u>= vget(VLTE)
+    ret -1
+  end
+  ret i
+endfn
+
+fn lw_take -> i64 !os
+  i = lw_peek()
+  if i < 0
+    die(103)
+  end
+  vset(VLTI, i + 1)
+  ret i
+endfn
+
+; the next token must be the one-letter token c
+fn lw_want c:i64 !os
+  i = lw_take()
+  if lw_tv(i) != c
+    die(103)
+  end
+endfn
+
+; 1 when token i is the one or two letter token w; -1 never matches
+fn lw_tis i:i64 w:i64 -> i64
+  if i < 0
+    ret 0
+  end
+  if lw_tv(i) == w
+    ret 1
+  end
+  ret 0
+endfn
+
+; the text of token i into the arena
+fn lw_stok i:i64 !os
+  lw_sraw(lw_tstart(i), lw_tlen(i))
+endfn
+
+; for a token that is one of | ^ & << >> + - * / %: its strength << 32 | the word of its operation with a space behind; else 0
+fn lw_bin i:i64 -> i64
+  v = lw_tv(i)
+  if v == 124
+    ret 0x100000000 | 0x20726f
+  end
+  if v == 94
+    ret 0x200000000 | 0x20726f78
+  end
+  if v == 38
+    ret 0x300000000 | 0x20646e61
+  end
+  if v == 0x3c3c
+    ret 0x400000000 | 0x206c6873
+  end
+  if v == 0x3e3e
+    ret 0x400000000 | 0x20726873
+  end
+  if v == 43
+    ret 0x500000000 | 0x20646461
+  end
+  if v == 45
+    ret 0x500000000 | 0x20627573
+  end
+  if v == 42
+    ret 0x600000000 | 0x206c756d
+  end
+  if v == 47
+    ret 0x600000000 | 0x20766964
+  end
+  if v == 37
+    ret 0x600000000 | 0x206d6572
+  end
+  ret 0
+endfn
+
+; 2 for a name that is an operation of two operands when it is written as a call, 1 for one of one operand, else 0
+fn lw_func v:i64 -> i64
+  r = 0
+  if v == 0x646461
+    r = 2
+  end
+  if v == 0x627573
+    r = 2
+  end
+  if v == 0x6c756d
+    r = 2
+  end
+  if v == 0x646e61
+    r = 2
+  end
+  if v == 0x726f
+    r = 2
+  end
+  if v == 0x726f78
+    r = 2
+  end
+  if v == 0x6c6873
+    r = 2
+  end
+  if v == 0x726873
+    r = 2
+  end
+  if v == 0x726173
+    r = 2
+  end
+  if v == 0x766964
+    r = 2
+  end
+  if v == 0x6d6572
+    r = 2
+  end
+  if v == 0x76696475
+    r = 2
+  end
+  if v == 0x6d657275
+    r = 2
+  end
+  if v == 0x6c746f72
+    r = 2
+  end
+  if v == 0x72746f72
+    r = 2
+  end
+  if v == 0x32336c746f72
+    r = 2
+  end
+  if v == 0x323372746f72
+    r = 2
+  end
+  if v == 0x64646166
+    r = 2
+  end
+  if v == 0x62757366
+    r = 2
+  end
+  if v == 0x6c756d66
+    r = 2
+  end
+  if v == 0x76696466
+    r = 2
+  end
+  if v == 0x716566
+    r = 2
+  end
+  if v == 0x746c66
+    r = 2
+  end
+  if v == 0x656c66
+    r = 2
+  end
+  if v == 0x646461323366
+    r = 2
+  end
+  if v == 0x627573323366
+    r = 2
+  end
+  if v == 0x6c756d323366
+    r = 2
+  end
+  if v == 0x766964323366
+    r = 2
+  end
+  if v == 0x6e696d
+    r = 2
+  end
+  if v == 0x78616d
+    r = 2
+  end
+  if v == 0x6e696d75
+    r = 2
+  end
+  if v == 0x78616d75
+    r = 2
+  end
+  if v == 0x32336c6873
+    r = 2
+  end
+  if v == 0x3233726873
+    r = 2
+  end
+  if v == 0x3233726173
+    r = 2
+  end
+  if v == 0x637273
+    r = 2
+  end
+  if v == 0x32337061777362
+    r = 1
+  end
+  if v == 0x34367061777362
+    r = 1
+  end
+  if v == 0x746e63706f70
+    r = 1
+  end
+  if v == 0x7472717366
+    r = 1
+  end
+  if v == 0x666f7469
+    r = 1
+  end
+  if v == 0x696f7466
+    r = 1
+  end
+  if v == 0x74727173323366
+    r = 1
+  end
+  if v == 0x3233666f7466
+    r = 1
+  end
+  if v == 0x666f74323366
+    r = 1
+  end
+  if v == 0x736261
+    r = 1
+  end
+  if v == 0x6e656c
+    r = 1
+  end
+  if v == 0x3875
+    r = 1
+  end
+  if v == 0x363175
+    r = 1
+  end
+  if v == 0x323375
+    r = 1
+  end
+  if v == 0x3869
+    r = 1
+  end
+  if v == 0x363169
+    r = 1
+  end
+  if v == 0x323369
+    r = 1
+  end
+  if v == 0x656d6974
+    r = 1
+  end
+  if v == 0x666e6f63
+    r = 1
+  end
+  if v == 0x697065
+    r = 1
+  end
+  if v == 0x776172
+    r = 1
+  end
+  if v == 0x646e696b637273
+    r = 1
+  end
+  if v == 0x666572637273
+    r = 1
+  end
+  ret r
+endfn
+
+; the width a name ends in (`.u32`), as the text that follows `ld` or `st`; 0 for none. v: the letters after the last dot, packed
+fn lw_width v:i64 -> i64
+  r = 0
+  if v == 0x3875
+    r = 0x38
+  end
+  if v == 0x363175
+    r = 0x3631
+  end
+  if v == 0x323375
+    r = 0x3233
+  end
+  if v == 0x343675
+    r = 0x3436
+  end
+  if v == 0x343669
+    r = 0x3436
+  end
+  if v == 0x3869
+    r = 0x7338
+  end
+  if v == 0x363169
+    r = 0x733631
+  end
+  if v == 0x323369
+    r = 0x733233
+  end
+  ret r
+endfn
+
+; the buf and the width of `name[`, where the name is RAW[a .. a+n): returns (length of the buf's name) << 32 | width text
+fn lw_index a:i64 n:i64 -> i64
+  b = static LBW
+  d = -1
+  for j 0 n
+    if lw_raw(a + j) == 46
+      d = j
+    end
+  end
+  if d >= 0
+    w = lw_width(lw_pack(a + d + 1, n - d - 1))
+    if w != 0
+      ret (d << 32) | w
+    end
+  end
+  ; a parameter declared buf16, buf32 or buf64 reads at that width
+  k = vget(VLNBW)
+  w = 0x38
+  for j 0 k
+    if b.u32[j * 3 + 1] == n
+      same = 1
+      o = b.u32[j * 3]
+      for i 0 n
+        if lw_raw(o + i) != lw_raw(a + i)
+          same = 0
+        end
+      end
+      if same != 0
+        w = b.u32[j * 3 + 2]
+      end
+    end
+  end
+  ret (n << 32) | w
+endfn
+
+; ---- the expression parser
+fn lw_expr minp:i64 -> i64 !os
+  lhs = lw_unary()
+  loop
+    i = lw_peek()
+    if i < 0 break
+    b = lw_bin(i)
+    if (b >> 32) < minp break
+    lw_take()
+    ; left before right: a load or call on the left sees memory as it was before the right side runs
+    a = lw_val(lhs, 0)
+    rhs = lw_expr((b >> 32) + 1)
+    v = lw_val(rhs, 0)
+    s = vget(VLSP)
+    lw_sw(b & 0xffffffff)
+    lw_snode(a)
+    lw_sc(32)
+    lw_snode(v)
+    lhs = lw_mk(1, s)
+  end
+  ret lhs
+endfn
+
+fn lw_unary -> i64 !os
+  i = lw_peek()
+  if lw_tis(i, 45) != 0
+    lw_take()
+    j = lw_peek()
+    if j >= 0
+      if lw_digit(lw_raw(lw_tstart(j))) != 0
+        lw_take()
+        s = vget(VLSP)
+        lw_sc(45)
+        lw_stok(j)
+        ret lw_mk(0, s)
+      end
+    end
+    v = lw_val(lw_unary(), 0)
+    s = vget(VLSP)
+    lw_sw(0x203020627573)
+    lw_snode(v)
+    ret lw_mk(1, s)
+  end
+  if lw_tis(i, 126) != 0
+    lw_take()
+    v = lw_val(lw_unary(), 0)
+    s = vget(VLSP)
+    lw_sw(0x20726f78)
+    lw_snode(v)
+    lw_sw(0x312d20)
+    ret lw_mk(1, s)
+  end
+  if lw_tis(i, 40) != 0
+    lw_take()
+    e = lw_expr(1)
+    lw_want(41)
+    ret e
+  end
+  ret lw_atom()
+endfn
+
+fn lw_atom -> i64 !os
+  g = static LARG
+  i = lw_take()
+  a = lw_tstart(i)
+  n = lw_tlen(i)
+  c = lw_raw(a)
+  s = vget(VLSP)
+  if lw_digit(c) != 0
+    lw_stok(i)
+    ret lw_mk(0, s)
+  end
+  if lw_alpha(c) == 0
+    die(103)
+  end
+  j = lw_peek()
+  if lw_tis(j, 40) != 0
+    ; a call, or an operation written as one. The arguments wait in LARG, which nested calls share
+    lw_take()
+    base = vget(VLAP)
+    top = base
+    if lw_tis(lw_peek(), 41) == 0
+      loop
+        x = lw_val(lw_expr(1), 0)
+        if top u>= 250
+          die(101)
+        end
+        g.u64[top] = x
+        top += 1
+        vset(VLAP, top)
+        if lw_tis(lw_peek(), 44) == 0 break
+        lw_take()
+      end
+    end
+    lw_want(41)
+    vset(VLAP, base)
+    f = lw_func(lw_pack(a, n))
+    s = vget(VLSP)
+    isop = 0
+    if f != 0
+      if f == top - base
+        isop = 1
+      end
+    end
+    if isop == 0
+      lw_sw(0x206c6c6163)
+    end
+    lw_sraw(a, n)
+    for k base top
+      lw_sc(32)
+      lw_snode(g.u64[k])
+    end
+    ret lw_mk(1, s)
+  end
+  if lw_tis(j, 91) != 0
+    ; s[i] reads a byte, s.u32[i] at the width named
+    w = lw_index(a, n)
+    lw_take()
+    x = lw_val(lw_expr(1), 0)
+    lw_want(93)
+    s = vget(VLSP)
+    lw_sw(0x646c)
+    lw_sw(w & 0xffffffff)
+    lw_sc(32)
+    lw_sraw(a, w >> 32)
+    lw_sc(32)
+    lw_snode(x)
+    ret lw_mk(1, s)
+  end
+  lw_stok(i)
+  ret lw_mk(0, s)
+endfn
+
+; ---- statements. LWT holds the words of the line, split at blanks
+fn lw_ws i:i64 -> i64
+  t = static LWT
+  ret t.u32[i * 2]
+endfn
+
+fn lw_wl i:i64 -> i64
+  t = static LWT
+  ret t.u32[i * 2 + 1]
+endfn
+
+fn lw_wv i:i64 -> i64
+  ret lw_pack(lw_ws(i), lw_wl(i))
+endfn
+
+fn lw_words a:i64 e:i64 !os
+  t = static LWT
+  n = 0
+  p = a
+  loop
+    while lw_space(lw_at(p, e)) != 0
+      p += 1
+    end
+    if p u>= e break
+    q = p
+    while q u< e
+      if lw_space(lw_raw(q)) != 0 break
+      q += 1
+    end
+    if n u>= 1000
+      die(101)
+    end
+    t.u32[n * 2] = p
+    t.u32[n * 2 + 1] = q - p
+    n += 1
+    p = q
+  end
+  vset(VLWN, n)
+endfn
+
+; 1 when RAW[a .. e) has something only the compact form writes: one of + * / % & | ^ ~ ( ) [ ] < > !, a - that follows a name,
+; a number or a bracket, or a - with a blank behind it
+fn lw_opch a:i64 e:i64 -> i64
+  p = a
+  while p u< e
+    c = lw_raw(p)
+    if c == 45
+      if p u> a
+        b = lw_raw(p - 1)
+        if lw_word(b) != 0
+          ret 1
+        end
+        if b == 41
+          ret 1
+        end
+        if b == 93
+          ret 1
+        end
+      end
+      if lw_space(lw_at(p + 1, e)) != 0
+        ret 1
+      end
+    else
+      if lw_opc(c, 1) != 0
+        ret 1
+      end
+    end
+    p += 1
+  end
+  ret 0
+endfn
+
+; one of + * / % & | ^ ~ ( ) [ ], and with wide set also < > !
+fn lw_opc c:i64 wide:i64 -> i64
+  if c == 45
+    ret 0
+  end
+  if lw_binch(c) != 0
+    ret 1
+  end
+  if c == 126
+    ret 1
+  end
+  if c == 40
+    ret 1
+  end
+  if c == 41
+    ret 1
+  end
+  if c == 91
+    ret 1
+  end
+  if c == 93
+    ret 1
+  end
+  if wide != 0
+    if (c | 2) == 62
+      ret 1
+    end
+    if c == 33
+      ret 1
+    end
+  end
+  ret 0
+endfn
+
+; the word of a comparison the core form knows (eq ne lt le gt ge ult ule ugt uge): 1
+fn lw_iscc v:i64 -> i64
+  r = 0
+  if v == 0x7165
+    r = 1
+  end
+  if v == 0x656e
+    r = 1
+  end
+  if v == 0x746c
+    r = 1
+  end
+  if v == 0x656c
+    r = 1
+  end
+  if v == 0x7467
+    r = 1
+  end
+  if v == 0x6567
+    r = 1
+  end
+  if v == 0x746c75
+    r = 1
+  end
+  if v == 0x656c75
+    r = 1
+  end
+  if v == 0x746775
+    r = 1
+  end
+  if v == 0x656775
+    r = 1
+  end
+  ret r
+endfn
+
+; for a token that is == != < <= > >= u< u<= u> u>=: the core word, and with inv set the word of the opposite; else 0
+fn lw_cmp v:i64 inv:i64 -> i64
+  r = 0
+  if v == 0x3d3d
+    r = 0x7165
+    if inv != 0
+      r = 0x656e
+    end
+  end
+  if v == 0x3d21
+    r = 0x656e
+    if inv != 0
+      r = 0x7165
+    end
+  end
+  if v == 0x3c
+    r = 0x746c
+    if inv != 0
+      r = 0x6567
+    end
+  end
+  if v == 0x3d3c
+    r = 0x656c
+    if inv != 0
+      r = 0x7467
+    end
+  end
+  if v == 0x3e
+    r = 0x7467
+    if inv != 0
+      r = 0x656c
+    end
+  end
+  if v == 0x3d3e
+    r = 0x6567
+    if inv != 0
+      r = 0x746c
+    end
+  end
+  if v == 0x3c75
+    r = 0x746c75
+    if inv != 0
+      r = 0x656775
+    end
+  end
+  if v == 0x3d3c75
+    r = 0x656c75
+    if inv != 0
+      r = 0x746775
+    end
+  end
+  if v == 0x3e75
+    r = 0x746775
+    if inv != 0
+      r = 0x656c75
+    end
+  end
+  if v == 0x3d3e75
+    r = 0x656775
+    if inv != 0
+      r = 0x746c75
+    end
+  end
+  ret r
+endfn
+
+; a test `A cmp B` in RAW[a .. e): the lines that work A and B out, then the line `HEAD cc a b`, where head is a short word
+; with a blank behind it. inv: the opposite comparison (for `while`)
+fn lw_cond a:i64 e:i64 head:i64 inv:i64 !os
+  lw_lex(a, e)
+  lo = vget(VLTI)
+  hi = vget(VLTE)
+  at = -1
+  depth = 0
+  for j lo hi
+    v = lw_tv(j)
+    if v == 40
+      depth += 1
+    end
+    if v == 91
+      depth += 1
+    end
+    if v == 41
+      depth -= 1
+    end
+    if v == 93
+      depth -= 1
+    end
+    if at < 0
+      if depth == 0
+        if lw_cmp(v, 0) != 0
+          at = j
+        end
+      end
+    end
+  end
+  if at < 0
+    die(104)
+  end
+  vset(VLTI, lo)
+  vset(VLTE, at)
+  x = lw_val(lw_expr(1), 0)
+  if lw_peek() >= 0
+    die(105)
+  end
+  vset(VLTI, at + 1)
+  vset(VLTE, hi)
+  y = lw_val(lw_expr(1), 0)
+  if lw_peek() >= 0
+    die(105)
+  end
+  s = vget(VLSP)
+  lw_sw(head)
+  lw_sw(lw_cmp(lw_tv(at), inv))
+  lw_sc(32)
+  lw_snode(x)
+  lw_sc(32)
+  lw_snode(y)
+  lw_oline(lw_mk(0, s))
+endfn
+
+; `if`, `while`, `assert`, `dassert`, `expect` with a compact test in the words from 1 up to (not with) word hi. 0: it is a core line
+fn lw_test hi:i64 -> i64 !os
+  k = lw_wv(0)
+  head = 0
+  if k == 0x6669
+    head = 0x206669
+  end
+  if k == 0x656c696877
+    head = 0x206669
+  end
+  if k == 0x747265737361
+    head = 0x20747265737361
+  end
+  if k == 0x74726573736164
+    head = 0x2074726573736164
+  end
+  if k == 0x746365707865
+    head = 0x20746365707865
+  end
+  if head == 0
+    ret 0
+  end
+  if hi u< 2
+    ret 0
+  end
+  if lw_iscc(lw_wv(1)) != 0
+    ret 0
+  end
+  a = lw_ws(0) + lw_wl(0)
+  e = lw_ws(hi - 1) + lw_wl(hi - 1)
+  lw_treset()
+  if k == 0x656c696877
+    lw_oword(0x706f6f6c)
+    lw_cond(a, e, head, 1)
+    lw_oword(0x6b61657262)
+    lw_oword(0x646e65)
+    ret 1
+  end
+  lw_cond(a, e, head, 0)
+  ret 1
+endfn
+
+; `for i A B [STEP]` where a bound is an expression: each is worked out once into a name of its own
+fn lw_for n:i64 -> i64 !os
+  if lw_wv(0) != 0x726f66
+    ret 0
+  end
+  if n u< 4
+    ret 0
+  end
+  if n u> 5
+    ret 0
+  end
+  any = 0
+  for j 2 n
+    if lw_opch(lw_ws(j), lw_ws(j) + lw_wl(j)) != 0
+      any = 1
+    end
+  end
+  if any == 0
+    ret 0
+  end
+  for j 2 n
+    if lw_opch(lw_ws(j), lw_ws(j) + lw_wl(j)) != 0
+      lw_treset()
+      lw_lex(lw_ws(j), lw_ws(j) + lw_wl(j))
+      s = vget(VLSP)
+      lw_fname(j - 2)
+      d = lw_mk(0, s)
+      x = lw_val(lw_expr(1), d)
+    end
+  end
+  s = vget(VLSP)
+  lw_sw(0x20726f66)
+  lw_sraw(lw_ws(1), lw_wl(1))
+  for j 2 n
+    lw_sc(32)
+    if lw_opch(lw_ws(j), lw_ws(j) + lw_wl(j)) != 0
+      lw_fname(j - 2)
+    else
+      lw_sraw(lw_ws(j), lw_wl(j))
+    end
+  end
+  lw_oline(lw_mk(0, s))
+  ret 1
+endfn
+
+; _fLINE_J: the name of bound j of the `for` on this line
+fn lw_fname j:i64 !os
+  lw_sw(0x665f)
+  lw_sn(vget(VLLN))
+  lw_sc(95)
+  lw_sn(j)
+endfn
+
+; `ret EXPR` and `return EXPR`
+fn lw_ret n:i64 e:i64 -> i64 !os
+  k = lw_wv(0)
+  isret = 0
+  if k == 0x746572
+    isret = 1
+  end
+  if k == 0x6e7275746572
+    isret = 2
+  end
+  if isret == 0
+    ret 0
+  end
+  if n u< 2
+    ret 0
+  end
+  a = lw_ws(1)
+  if isret == 1
+    if n == 2
+      if lw_opch(a, e) == 0
+        ret 0
+      end
+    end
+  end
+  lw_treset()
+  lw_lex(a, e)
+  x = lw_expr(1)
+  if lw_peek() >= 0
+    die(105)
+  end
+  if (x >> 56) != 0
+    s = vget(VLSP)
+    lw_sw(0x203d20725f)
+    lw_snode(x)
+    lw_oline(lw_mk(0, s))
+    s = vget(VLSP)
+    lw_sw(0x725f20746572)
+    lw_oline(lw_mk(0, s))
+    ret 1
+  end
+  s = vget(VLSP)
+  lw_sw(0x20746572)
+  lw_snode(x)
+  lw_oline(lw_mk(0, s))
+  ret 1
+endfn
+
+; the length of an assignment sign at p (= += -= *= /= %= &= |= ^= <<= >>=), or 0
+fn lw_asg p:i64 e:i64 -> i64
+  c = lw_at(p, e)
+  c1 = lw_at(p + 1, e)
+  if c == 61
+    ret 1
+  end
+  if c1 == 61
+    if lw_binch(c) != 0
+      ret 2
+    end
+  end
+  if (c | 2) == 62
+    if c1 == c
+      if lw_at(p + 2, e) == 61
+        ret 3
+      end
+    end
+  end
+  ret 0
+endfn
+
+; 1 when the first word of RAW[a .. e) is one that begins a core line of its own kind (x = static NAME, x = call f a, ...)
+fn lw_corehead a:i64 e:i64 -> i64
+  q = a
+  while q u< e
+    if lw_space(lw_raw(q)) != 0 break
+    q += 1
+  end
+  v = lw_pack(a, q - a)
+  r = 0
+  if v == 0x7972657571
+    r = 1
+  end
+  if v == 0x636974617473
+    r = 1
+  end
+  if v == 0x6563696c73
+    r = 1
+  end
+  if v == 0x6c6c6163
+    r = 1
+  end
+  if v == 0x6f696d6d
+    r = 1
+  end
+  if v == 0x6472
+    r = 1
+  end
+  if v == 0x797274
+    r = 1
+  end
+  if v == 0x6665726e66
+    r = 1
+  end
+  if v == 0x6e77617073
+    r = 1
+  end
+  if v == 0x6e696f6a
+    r = 1
+  end
+  if v == 0x6c6c616369
+    r = 1
+  end
+  if v == 0x6c6c6163737973
+    r = 1
+  end
+  ret r
+endfn
+
+; the digits of a width text: `16s` is 16 for a store
+fn lw_wdig w:i64 -> i64
+  if (w & 0xff0000) == 0x730000
+    ret w & 0xffff
+  end
+  if (w & 0xff00) == 0x7300
+    ret w & 0xff
+  end
+  ret w
+endfn
+
+; NAME = EXPR, NAME op= EXPR, NAME[I] = EXPR, NAME[I] op= EXPR in RAW[a .. e)
+fn lw_assign a:i64 e:i64 -> i64 !os
+  t = static LT
+  if lw_alpha(lw_raw(a)) == 0
+    ret 0
+  end
+  ne = a
+  while lw_namec(lw_at(ne, e)) != 0
+    ne += 1
+  end
+  p = ne
+  while lw_space(lw_at(p, e)) != 0
+    p += 1
+  end
+  is = -1
+  ie = -1
+  op = 0
+  ol = 0
+  if lw_at(p, e) == 91
+    ; the index ends at the last ] that has an assignment sign behind it
+    q = e
+    while q u> p + 1
+      q -= 1
+      if lw_raw(q) == 93
+        r = q + 1
+        while lw_space(lw_at(r, e)) != 0
+          r += 1
+        end
+        if lw_asg(r, e) != 0
+          is = p + 1
+          ie = q
+          op = r
+          ol = lw_asg(r, e)
+          q = p
+        end
+      end
+    end
+  end
+  if is < 0
+    op = p
+    ol = lw_asg(p, e)
+  end
+  if ol == 0
+    ret 0
+  end
+  rs = op + ol
+  while lw_space(lw_at(rs, e)) != 0
+    rs += 1
+  end
+  plain = 0
+  if ol == 1
+    if is < 0
+      plain = 1
+    end
+  end
+  if plain != 0
+    if rs u>= e
+      ret 0
+    end
+    if lw_raw(rs) == 34
+      ret 0
+    end
+    if lw_opch(rs, e) == 0
+      ret 0
+    end
+    if lw_corehead(rs, e) != 0
+      narrow = 0
+      for j rs e
+        if lw_opc(lw_raw(j), 0) != 0
+          narrow = 1
+        end
+      end
+      if narrow == 0
+        ret 0
+      end
+    end
+  end
+  lw_treset()
+  s = vget(VLSP)
+  lw_sraw(a, ne - a)
+  name = lw_mk(0, s)
+  ; the operation of `op=`, as the token before the =
+  b = 0
+  if ol u> 1
+    k = vget(VLNT)
+    t.u32[k * 2] = op
+    t.u32[k * 2 + 1] = ol - 1
+    b = lw_bin(k)
+  end
+  if is >= 0
+    w = lw_index(a, ne - a)
+    lw_lex(is, ie)
+    ix = lw_val(lw_expr(1), 0)
+    cur = 0
+    if ol u> 1
+      ; the value read gets a temporary of its own before the index's is given up
+      cur = lw_tmp()
+      s = vget(VLSP)
+      lw_sw(0x646c)
+      lw_sw(lw_wdig(w & 0xffffffff))
+      lw_sc(32)
+      lw_sraw(a, w >> 32)
+      lw_sc(32)
+      lw_snode(ix)
+      cur = lw_emit(cur, lw_mk(1, s))
+      ; the index is needed again by the store: its temporary is not free yet
+      s = vget(VLSP)
+      lw_sw(0x2078)
+      lw_snode(ix)
+      vset(VLFREE, vget(VLFREE) & ~lw_tops(lw_mk(1, s)))
+    end
+    lw_lex(rs, e)
+    x = lw_expr(1)
+    if lw_peek() >= 0
+      die(105)
+    end
+    v = lw_val(x, 0)
+    if ol u> 1
+      s = vget(VLSP)
+      lw_sw(b & 0xffffffff)
+      lw_snode(cur)
+      lw_sc(32)
+      lw_snode(v)
+      v = lw_emit(0, lw_mk(1, s))
+    end
+    s = vget(VLSP)
+    lw_sw(0x7473)
+    lw_sw(lw_wdig(w & 0xffffffff))
+    lw_sc(32)
+    lw_sraw(a, w >> 32)
+    lw_sc(32)
+    lw_snode(ix)
+    lw_sc(32)
+    lw_snode(v)
+    lw_oline(lw_mk(0, s))
+    ret 1
+  end
+  lw_lex(rs, e)
+  x = lw_expr(1)
+  if lw_peek() >= 0
+    die(105)
+  end
+  if ol u> 1
+    v = lw_val(x, 0)
+    s = vget(VLSP)
+    lw_sw(b & 0xffffffff)
+    lw_snode(name)
+    lw_sc(32)
+    lw_snode(v)
+    x = lw_mk(1, s)
+  end
+  v = lw_val(x, name)
+  ret 1
+endfn
+
+; NAME(ARGS) alone on a line
+fn lw_callst a:i64 e:i64 -> i64 !os
+  if lw_alpha(lw_raw(a)) == 0
+    ret 0
+  end
+  if lw_raw(e - 1) != 41
+    ret 0
+  end
+  p = a
+  while lw_namec(lw_at(p, e)) != 0
+    p += 1
+  end
+  while lw_space(lw_at(p, e)) != 0
+    p += 1
+  end
+  if lw_at(p, e) != 40
+    ret 0
+  end
+  k = lw_wv(0)
+  r = 1
+  if k == 0x6e66
+    r = 0
+  end
+  if k == 0x676973
+    r = 0
+  end
+  if k == 0x74726f706d69
+    r = 0
+  end
+  if k == 0x7365747962
+    r = 0
+  end
+  if k == 0x656c626174
+    r = 0
+  end
+  if k == 0x796173
+    r = 0
+  end
+  if k == 0x746e697270
+    r = 0
+  end
+  if r == 0
+    ret 0
+  end
+  lw_treset()
+  lw_lex(a, e)
+  x = lw_atom()
+  if lw_peek() >= 0
+    die(105)
+  end
+  lw_oline(x)
+  ret 1
+endfn
+
+; `fn NAME a b:buf32 -> i64`: a parameter with no type is an i64; buf16, buf32, buf64 is a buf that NAME[i] reads at that width
+fn lw_fn n:i64 -> i64 !os
+  b = static LBW
+  vset(VLNBW, 0)
+  change = 0
+  stop = n
+  for j 2 n
+    if j u< stop
+      v = lw_wv(j)
+      if v == 0x3e2d
+        stop = j
+      end
+      mark = 0
+      if v == 0x727369
+        mark = 1
+      end
+      if v == 0x727365
+        mark = 1
+      end
+      if v == 0x3e2d
+        mark = 1
+      end
+      if lw_raw(lw_ws(j)) != 33
+        if mark == 0
+          colon = -1
+          for i 0 lw_wl(j)
+            if colon < 0
+              if lw_raw(lw_ws(j) + i) == 58
+                colon = i
+              end
+            end
+          end
+          if colon < 0
+            change = 1
+          else
+            ty = lw_pack(lw_ws(j) + colon + 1, lw_wl(j) - colon - 1)
+            w = 0
+            if ty == 0x3631667562
+              w = 0x3631
+            end
+            if ty == 0x3233667562
+              w = 0x3233
+            end
+            if ty == 0x3436667562
+              w = 0x3436
+            end
+            if w != 0
+              change = 1
+              k = vget(VLNBW)
+              if k u< 20
+                b.u32[k * 3] = lw_ws(j)
+                b.u32[k * 3 + 1] = colon
+                b.u32[k * 3 + 2] = w
+                vset(VLNBW, k + 1)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  if change == 0
+    ret 0
+  end
+  s = vget(VLSP)
+  for j 0 n
+    if j != 0
+      lw_sc(32)
+    end
+    done = 0
+    if j u>= 2
+      if j u< stop
+        v = lw_wv(j)
+        mark = 0
+        if v == 0x727369
+          mark = 1
+        end
+        if v == 0x727365
+          mark = 1
+        end
+        if lw_raw(lw_ws(j)) == 33
+          mark = 1
+        end
+        if mark == 0
+          colon = -1
+          for i 0 lw_wl(j)
+            if colon < 0
+              if lw_raw(lw_ws(j) + i) == 58
+                colon = i
+              end
+            end
+          end
+          if colon < 0
+            lw_sraw(lw_ws(j), lw_wl(j))
+            lw_sw(0x3436693a)
+            done = 1
+          else
+            ty = lw_pack(lw_ws(j) + colon + 1, lw_wl(j) - colon - 1)
+            if (ty & 0xffffff) == 0x667562
+              if lw_wl(j) - colon - 1 == 5
+                lw_sraw(lw_ws(j), colon)
+                lw_sw(0x6675623a)
+                done = 1
+              end
+            end
+          end
+        end
+      end
+    end
+    if done == 0
+      lw_sraw(lw_ws(j), lw_wl(j))
+    end
+  end
+  lw_oline(lw_mk(0, s))
+  ret 1
+endfn
+
+; one line, RAW[a .. e) without blanks around it or a comment: 1 when its core lines were written
+fn lw_line a:i64 e:i64 -> i64 !os
+  vset(VLSP, 0)
+  vset(VLNT, 0)
+  vset(VLAP, 0)
+  lw_words(a, e)
+  n = vget(VLWN)
+  k = lw_wv(0)
+  if k == 0x6e66
+    ret lw_fn(n)
+  end
+  ; if COND break, if COND cont
+  if k == 0x6669
+    if n u>= 3
+      last = lw_wv(n - 1)
+      tail = 0
+      if last == 0x6b61657262
+        tail = 1
+      end
+      if last == 0x746e6f63
+        tail = 1
+      end
+      if tail != 0
+        if lw_test(n - 1) == 0
+          s = vget(VLSP)
+          lw_sraw(a, lw_ws(n - 2) + lw_wl(n - 2) - a)
+          lw_oline(lw_mk(0, s))
+        end
+        lw_oword(last)
+        lw_oword(0x646e65)
+        ret 1
+      end
+    end
+  end
+  if lw_test(n) != 0
+    ret 1
+  end
+  if lw_for(n) != 0
+    ret 1
+  end
+  if lw_ret(n, e) != 0
+    ret 1
+  end
+  if lw_assign(a, e) != 0
+    ret 1
+  end
+  ret lw_callst(a, e)
+endfn
+
+; RAW to SRC, line by line
+fn lowerall !os
+  n = vget(VRAWLEN)
+  p = 0
+  ln = 0
+  vset(VSRCLEN, 0)
+  while p u< n
+    ln += 1
+    vset(VLLN, ln)
+    vset(VLINE, ln)
+    e = p
+    while e u< n
+      if lw_raw(e) == 10 break
+      e += 1
+    end
+    se = p
+    while se u< e
+      if lw_raw(se) == 59 break
+      se += 1
+    end
+    sa = p
+    while lw_space(lw_at(sa, se)) != 0
+      sa += 1
+    end
+    while se u> sa
+      if lw_space(lw_raw(se - 1)) == 0 break
+      se -= 1
+    end
+    h = 0
+    if sa u< se
+      h = lw_line(sa, se)
+    end
+    if h == 0
+      lw_copy(p, e)
+    end
+    p = e + 1
+  end
+  vset(VLOW, 1)
+  vset(VLINE, 0)
+endfn
+
 ; ---------------------------------------------------------------- cells, errors
 fn vget k:i64 -> i64
   v = static V
@@ -286,6 +2193,15 @@ fn die e:i64 !os
   call outc 101
   call outc 32
   ln = call vget VLINE
+  ; after the compact form was lowered a line of SRC is not a line of the input: LMAP knows which it came from
+  low = call vget VLOW
+  if ne low 0
+    if ne ln 0
+      m = static LMAP
+      k = sub ln 1
+      ln = ld32 m k
+    end
+  end
   call outn ln
   call outc 10
   syscall 60 1
@@ -5465,7 +7381,7 @@ endfn
 
 ; ---------------------------------------------------------------- driver
 fn readall !os
-  s = static SRC
+  s = static RAW
   p = 0
   loop
     room = sub 16777216 p
@@ -5482,7 +7398,7 @@ fn readall !os
     end
     p = add p r
   end
-  call vset VSRCLEN p
+  call vset VRAWLEN p
 endfn
 
 fn rewind
@@ -6083,6 +7999,7 @@ fn main -> i64 !os
   call vset VCBASE CODEVA
   call vset VDBASE DATAVA
   call readall
+  call lowerall
   call pass1
   call vset VCODE HDR
   bare = call vget VBARE

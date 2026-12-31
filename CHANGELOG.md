@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **`pc` reads compact P-Type itself (the first piece of Prism).** `x = a + b * c`, `s.u32[i] += 1`, `f(x, y)`, `if a < b`, `while`,
+  `if COND break`, `ret a + b` and untyped parameters no longer need `p op` and Python between a source file and its image. A new
+  stage before pass 1 lowers such lines by the rules of the reference front end and leaves core lines alone: the NeOS image is byte for
+  byte what it was, and both front ends lower 280 NeOS files and every example here to the same lines. An error names the input line.
+  The stage is 1,900 lines of `pc.p`, written in the compact form and compiled by the compiler it is part of. The seed grows from
+  91 KB to 122 KB; the fixpoint holds. `tests/test_pc_compact.py`.
+- **Two faults of the reference lowering, found on the way.** `s[i + 1] += 2` with an index that is worked out stored to the wrong
+  place (the value read took the index's temporary); no file here or in NeOS had such a line. And `fn h isr !hw` came out of
+  `p op` as `isr:i64`.
+
 - **`p raise`: core P-Type to the compact form.** A value made on one line and used once on the next moves into that line, `x = add x e`
   becomes `x += e`, an exit on one line, a loop that opens with an exit a `while`. The order of every load, call and store stays. `pc.p`
   raised is 13 % shorter (6,104 to 5,336 lines), and the compiler built from it writes the seed byte for byte. `tools/raise_check.py`

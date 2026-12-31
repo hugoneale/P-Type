@@ -39,6 +39,17 @@ call functions whose capabilities it holds, and `syscall` needs `!os`. A violati
 compile error (`pc: error E line N`, exit 1) or a run-time trap (`ud2`, SIGILL), never
 undefined behaviour.
 
+## Compact P-Type (Prism)
+
+`pc` reads the compact form itself: `x = a + b * c`, `s[i]`, `s.u32[i] += 1`, `f(x, y)`, `if a < b`, `while`, `if COND break`,
+`for i 0 len(s)`, `ret a + b`, and parameters with no type. A stage before pass 1 (`lowerall`, the section "compact P-Type" of
+`pc.p`) writes each such line as the core lines it stands for and leaves every other line as it is, so core programs compile to
+the bytes they always did. The rules are those of the reference front end (`compiler/pexpr.py`), and `tests/test_pc_compact.py`
+compares the two on every example and library. An error names the line of the input. Errors of this stage: 100 a sign the
+compact form does not know, 101 a line too long for the stage's tables, 102 more than 62 temporaries in one statement,
+103 an expression stops short or has the wrong word, 104 a test without a comparison, 105 words left over after an expression.
+That section of `pc.p` is itself written in the compact form.
+
 ## Bare-metal kernels (for NeOS)
 
 Put `target bare` at the top of a program and `pc` writes a bootable kernel image instead of a
@@ -105,8 +116,7 @@ its own copy and its own line. Anything but a single number from 3 to 9 after `m
 
 ## What it does not do yet (honest list)
 
-- No preprocessor: `use`/`import`, `struct`, `enum`, `table`, macros and the other sugar
-  still need the Python front end (`ppre.py`). Programs for `pc` are written in core P-Type.
+- `use`/`import`, `struct`, `enum`, `table`, macros and the sister languages still need the Python front end (`ppre.py`).
 - No floats, narrow types, threads, function pointers, vectors, regions or dP.
 - x86-64 only (Linux programs or bare kernels). The AArch64 and RISC-V backends are still Python.
 - Variables live in registers and loops are tight (see `docs/OPTIMISATION.md`), short functions are

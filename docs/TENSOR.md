@@ -82,6 +82,19 @@ that GPT-2, Qwen and Llama 3 use. `tests/test_tk.py` compares it with the `token
 Unicode, spaces and added tokens such as `<|im_start|>`, on small tokenizers trained for the test. It does not put combined
 characters into one form first (NFC, which Qwen's file asks for); most text already is.
 
+## Writing text with a whole model
+
+[`lib/ml.p`](../lib/ml.p) takes a Llama or Qwen2 model as published, its `config.json` and safetensors files (32-bit floats and both
+kinds of 16-bit), and runs it one token at a time, keeping the keys and values of earlier tokens: `ml_config`, `ml_weights`,
+`ml_ready`, `ml_feed`, `ml_best`. `tests/test_ml.py` compares four small models with random weights with the `transformers`
+library: the same 24 tokens, and scores within 3 parts in 100,000.
+
+A model of 104 million weights takes 38 ms a token here on one core and 31 ms in PyTorch on one thread. Weights are held as
+32-bit floats, so a model needs 4 bytes a weight, and its file as well while it is being read.
+
+It refuses what it would get wrong: other kinds of model, and Llama 3.1's way of stretching places (`rope_type` other than
+`default`). Llama 3.0 and Qwen2 and 2.5 are the kinds it is meant for. No trained published model has been run yet.
+
 ## What it is not yet
 
 - **Speed.** A 256 x 256 matrix multiply takes 4.3 ms here and a 512 x 512 one 30 ms; PyTorch on one thread takes
@@ -89,5 +102,4 @@ characters into one form first (NFC, which Qwen's file asks for); most text alre
   left is the wider vectors PyTorch uses (NeOS allows SSE2 only), working in blocks that fit the cache, and more cores.
 - **Where it runs.** The reference toolchain (VM and x86-64), and `pc` since it has floating point. Inside NeOS it
   must be a ring 3 program: NeOS keeps the float registers for those and not for the kernel. Not yet run there.
-- **Not there yet:** convolution, 8-bit numbers, keeping the keys and values of earlier words while writing text,
-  graphics cards.
+- **Not there yet:** convolution, 8-bit numbers, graphics cards.

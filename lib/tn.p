@@ -2291,7 +2291,7 @@ fn tn_h2f h:i64 -> i64
   ret v
 endfn
 
-; one tensor's entry, starting at its {. Leaves the kind of number in header word 10 (1 = F32, 2 = F16) and the shape
+; one tensor's entry, starting at its {. Leaves the kind of number in header word 10 (1 = F32, 2 = F16, 3 = BF16) and the shape
 ; in words 11-14, and gives where its numbers start, or -22 when the entry is not one this library reads.
 fn tn_st_entry m:buf f:buf i:i64 -> i64
   for k 10 15
@@ -2359,6 +2359,13 @@ fn tn_st_entry m:buf f:buf i:i64 -> i64
         end
         if ne c 34
           code = 0
+        end
+        if eq c1 66
+          if eq c2 70
+            if eq c3 49
+              code = 3
+            end
+          end
         end
         st32 m 10 code
       end
@@ -2450,8 +2457,11 @@ endfn
 fn tn_st_copy m:buf f:buf off:i64 t:i64
   s = call tn_f m t 1
   n = ld32 m 10
-  n = sub 3 n
-  n = shl s n
+  if eq n 1
+    n = shl s 2
+  else
+    n = shl s 1
+  end
   w = slice f off n
   code = ld32 m 10
   po = call tn_f m t 6
@@ -2461,19 +2471,35 @@ fn tn_st_copy m:buf f:buf off:i64 t:i64
       v = ld32 w k
     else
       v = ld16 w k
-      v = call tn_h2f v
+      if eq code 2
+        v = call tn_h2f v
+      else
+        v = shl v 16
+      end
     end
     p = add po k
     st32 m p v
   end
 endfn
 
+; a new tensor from the entry tn_st_entry has just read; r is what it gave
+fn tn_st_make m:buf f:buf r:i64 -> i64
+  d0 = ld32 m 11
+  d1 = ld32 m 12
+  d2 = ld32 m 13
+  d3 = ld32 m 14
+  t = call tn_new m d0 d1 d2 d3
+  d0 = ld64 f 0
+  r = add r d0
+  r = add r 8
+  call tn_st_copy m f r t
+  ret t
+endfn
+
 ; a tensor read from the file f by its name: a new tensor with the file's shape and numbers (32-bit floats, or
-; 16-bit floats widened). Gives -2 when the file has no tensor of that name and -22 when it is of another kind
+; 16-bit floats of both kinds widened). Gives -2 when the file has no tensor of that name and -22 when it is of another kind
 ; or the entry is damaged.
 fn tn_st_load m:buf f:buf name:buf -> i64
-  n = ld64 f 0
-  ds = add n 8
   nl = len name
   r = -2
   i = call tn_js_ws f 8
@@ -2534,12 +2560,6 @@ fn tn_st_load m:buf f:buf name:buf -> i64
   if lt r 0
     ret r
   end
-  d0 = ld32 m 11
-  d1 = ld32 m 12
-  d2 = ld32 m 13
-  d3 = ld32 m 14
-  t = call tn_new m d0 d1 d2 d3
-  r = add r ds
-  call tn_st_copy m f r t
+  t = call tn_st_make m f r
   ret t
 endfn

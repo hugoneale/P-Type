@@ -1,0 +1,1048 @@
+; Tensor P-Type: tensors with automatic gradients, in the style of PyTorch.
+;
+; Everything lives in one buf, the arena, that the caller owns. A tensor is a number (its place in the
+; arena's table), never a pointer, and every offset in the arena is counted from its start. So an arena can
+; be saved, sent to another computer or handed to another device as it is, and it means the same there.
+;
+; The arena is 32-bit words:
+;   words 0-15  header: 0 magic, 1 tensors in use, 2 next free word, 3 most tensors, 4 mark (tensors),
+;               5 mark (free word), 6 words in all, 7 random state, 8 device (0 = the processor)
+;   then 16 words a tensor: 0 op, 1 elements, 2-5 shape (0 = no such dimension), 6 data, 7 gradient
+;               (0 = none), 8 first input, 9 second input, 10 spare, 11 needs a gradient
+;   then the numbers themselves, f32.
+;
+; Each operation makes a new tensor and remembers what it was made from. tn_backward walks that list
+; backwards, as PyTorch's autograd does. Wrong shapes trap. docs/TENSOR.md has the table of functions.
+const TN_MAGIC 0x314E5450
+const TN_NONE 0xFFFFFFFF
+const TN_ADD 1
+const TN_SUB 2
+const TN_MUL 3
+const TN_MATMUL 4
+const TN_RELU 5
+const TN_TANH 6
+const TN_SIGMOID 7
+const TN_EXP 8
+const TN_LOG 9
+const TN_SUM 10
+const TN_MEAN 11
+const TN_XENT 12
+const TN_T 13
+
+; ----- numbers: exp, log and tanh in f64, as the language has only + - * / and square root -----
+
+fn tn_exp64 x:i64 -> i64
+  c = feq x x
+  if eq c 0
+    ret x
+  end
+  c = flt 89.0 x
+  if ne c 0
+    r = 0x7FF0000000000000
+    ret r
+  end
+  c = flt x -104.0
+  if ne c 0
+    r = 0
+    ret r
+  end
+  t = fmul x 1.4426950408889634
+  c = flt t 0.0
+  if ne c 0
+    t = fsub t 0.5
+  else
+    t = fadd t 0.5
+  end
+  k = ftoi t
+  kf = itof k
+  a = fmul kf 0.6931471803691238
+  r = fsub x a
+  a = fmul kf 0.00000000019082149292705877
+  r = fsub r a
+  p = 0.00000000016059043836821613
+  p = fmul p r
+  p = fadd p 0.00000000208767569878681
+  p = fmul p r
+  p = fadd p 0.00000002505210838544172
+  p = fmul p r
+  p = fadd p 0.0000002755731922398589
+  p = fmul p r
+  p = fadd p 0.0000027557319223985893
+  p = fmul p r
+  p = fadd p 0.0000248015873015873
+  p = fmul p r
+  p = fadd p 0.0001984126984126984
+  p = fmul p r
+  p = fadd p 0.001388888888888889
+  p = fmul p r
+  p = fadd p 0.008333333333333333
+  p = fmul p r
+  p = fadd p 0.041666666666666664
+  p = fmul p r
+  p = fadd p 0.16666666666666666
+  p = fmul p r
+  p = fadd p 0.5
+  p = fmul p r
+  p = fadd p 1.0
+  p = fmul p r
+  p = fadd p 1.0
+  k = add k 1023
+  k = shl k 52
+  p = fmul p k
+  ret p
+endfn
+
+fn tn_log64 x:i64 -> i64
+  c = feq x x
+  if eq c 0
+    ret x
+  end
+  c = fle x 0.0
+  if ne c 0
+    r = 0x7FF8000000000000
+    c = feq x 0.0
+    if ne c 0
+      r = 0xFFF0000000000000
+    end
+    ret r
+  end
+  e = shr x 52
+  if eq e 2047
+    ret x
+  end
+  e = sub e 1023
+  mb = and x 0x000FFFFFFFFFFFFF
+  mb = or mb 0x3FF0000000000000
+  c = flt 1.4142135623730951 mb
+  if ne c 0
+    mb = fmul mb 0.5
+    e = add e 1
+  end
+  s = fsub mb 1.0
+  t = fadd mb 1.0
+  s = fdiv s t
+  z = fmul s s
+  p = 0.047619047619047616
+  p = fmul p z
+  p = fadd p 0.05263157894736842
+  p = fmul p z
+  p = fadd p 0.058823529411764705
+  p = fmul p z
+  p = fadd p 0.06666666666666667
+  p = fmul p z
+  p = fadd p 0.07692307692307693
+  p = fmul p z
+  p = fadd p 0.09090909090909091
+  p = fmul p z
+  p = fadd p 0.1111111111111111
+  p = fmul p z
+  p = fadd p 0.14285714285714285
+  p = fmul p z
+  p = fadd p 0.2
+  p = fmul p z
+  p = fadd p 0.3333333333333333
+  p = fmul p z
+  p = fadd p 1.0
+  p = fmul p s
+  p = fmul p 2.0
+  ef = itof e
+  t = fmul ef 0.00000000019082149292705877
+  p = fadd p t
+  t = fmul ef 0.6931471803691238
+  p = fadd p t
+  ret p
+endfn
+
+fn tn_tanh64 x:i64 -> i64
+  c = flt 20.0 x
+  if ne c 0
+    r = 1.0
+    ret r
+  end
+  c = flt x -20.0
+  if ne c 0
+    r = -1.0
+    ret r
+  end
+  a = and x 0x7FFFFFFFFFFFFFFF
+  c = flt a 0.0001
+  if ne c 0
+    t = fmul x x
+    t = fmul t x
+    t = fdiv t 3.0
+    r = fsub x t
+    ret r
+  end
+  e = fadd x x
+  e = call tn_exp64 e
+  a = fsub e 1.0
+  e = fadd e 1.0
+  r = fdiv a e
+  ret r
+endfn
+
+; one element of relu, tanh, sigmoid, exp or log; x and the result are f32
+fn tn_un1 op:i64 x:i64 -> i64
+  if eq op TN_RELU
+    if uge x 0x80000000
+      x = 0
+    end
+    ret x
+  end
+  d = f32tof x
+  if eq op TN_TANH
+    d = call tn_tanh64 d
+  end
+  if eq op TN_SIGMOID
+    d = fsub 0.0 d
+    d = call tn_exp64 d
+    d = fadd d 1.0
+    d = fdiv 1.0 d
+  end
+  if eq op TN_EXP
+    d = call tn_exp64 d
+  end
+  if eq op TN_LOG
+    d = call tn_log64 d
+  end
+  r = ftof32 d
+  ret r
+endfn
+
+; ----- the arena -----
+
+fn tn_init m:buf maxn:i64
+  w = len m
+  w = shr w 2
+  d = shl maxn 4
+  d = add d 16
+  assert ult d w
+  for i 0 16
+    st32 m i 0
+  end
+  st32 m 0 TN_MAGIC
+  st32 m 2 d
+  st32 m 3 maxn
+  st32 m 5 d
+  st32 m 6 w
+  st32 m 7 0x9E3779B9
+endfn
+
+; n zeroed words; traps when the arena is full
+fn tn_alloc m:buf n:i64 -> i64
+  top = ld32 m 2
+  e = add top n
+  w = ld32 m 6
+  assert ule e w
+  for i top e
+    st32 m i 0
+  end
+  st32 m 2 e
+  ret top
+endfn
+
+fn tn_nb m:buf t:i64 -> i64
+  n = ld32 m 1
+  assert ult t n
+  b = shl t 4
+  b = add b 16
+  ret b
+endfn
+
+fn tn_f m:buf t:i64 f:i64 -> i64
+  b = call tn_nb m t
+  b = add b f
+  v = ld32 m b
+  ret v
+endfn
+
+fn tn_put m:buf t:i64 f:i64 v:i64
+  b = call tn_nb m t
+  b = add b f
+  st32 m b v
+endfn
+
+fn tn_node m:buf op:i64 size:i64 req:i64 -> i64
+  n = ld32 m 1
+  mx = ld32 m 3
+  assert ult n mx
+  assert ugt size 0
+  d = call tn_alloc m size
+  g = 0
+  if ne req 0
+    g = call tn_alloc m size
+    req = 1
+  end
+  b = shl n 4
+  b = add b 16
+  for i 0 16
+    k = add b i
+    st32 m k 0
+  end
+  st32 m b op
+  k = add b 1
+  st32 m k size
+  k = add b 6
+  st32 m k d
+  k = add b 7
+  st32 m k g
+  k = add b 8
+  st32 m k TN_NONE
+  k = add b 9
+  st32 m k TN_NONE
+  k = add b 11
+  st32 m k req
+  k = add n 1
+  st32 m 1 k
+  ret n
+endfn
+
+fn tn_shape m:buf t:i64 d0:i64 d1:i64
+  call tn_put m t 2 d0
+  call tn_put m t 3 d1
+endfn
+
+fn tn_same_shape m:buf t:i64 a:i64
+  for i 2 6
+    d = call tn_f m a i
+    call tn_put m t i d
+  end
+endfn
+
+; a new tensor of zeros with up to four dimensions; give 0 for the ones not wanted: tn_new m 3 4 0 0
+fn tn_new m:buf d0:i64 d1:i64 d2:i64 d3:i64 -> i64
+  assert ugt d0 0
+  s = d0
+  if ne d1 0
+    s = mul s d1
+  end
+  if ne d2 0
+    assert ne d1 0
+    s = mul s d2
+  end
+  if ne d3 0
+    assert ne d2 0
+    s = mul s d3
+  end
+  t = call tn_node m 0 s 0
+  call tn_shape m t d0 d1
+  call tn_put m t 4 d2
+  call tn_put m t 5 d3
+  ret t
+endfn
+
+; like requires_grad_(): this tensor is a weight to be learned
+fn tn_param m:buf t:i64
+  op = call tn_f m t 0
+  assert eq op 0
+  g = call tn_f m t 7
+  if eq g 0
+    s = call tn_f m t 1
+    g = call tn_alloc m s
+    call tn_put m t 7 g
+    call tn_put m t 11 1
+  end
+endfn
+
+fn tn_size m:buf t:i64 -> i64
+  s = call tn_f m t 1
+  ret s
+endfn
+
+fn tn_dim m:buf t:i64 k:i64 -> i64
+  assert ult k 4
+  k = add k 2
+  d = call tn_f m t k
+  ret d
+endfn
+
+fn tn_ndim m:buf t:i64 -> i64
+  n = 0
+  for i 2 6
+    d = call tn_f m t i
+    if ne d 0
+      n = add n 1
+    end
+  end
+  ret n
+endfn
+
+fn tn_get m:buf t:i64 i:i64 -> i64
+  s = call tn_f m t 1
+  assert ult i s
+  d = call tn_f m t 6
+  d = add d i
+  v = ld32 m d
+  ret v
+endfn
+
+fn tn_set m:buf t:i64 i:i64 v:i64
+  s = call tn_f m t 1
+  assert ult i s
+  d = call tn_f m t 6
+  d = add d i
+  st32 m d v
+endfn
+
+; one element of the gradient; traps if the tensor has none
+fn tn_grad m:buf t:i64 i:i64 -> i64
+  s = call tn_f m t 1
+  assert ult i s
+  d = call tn_f m t 7
+  assert ne d 0
+  d = add d i
+  v = ld32 m d
+  ret v
+endfn
+
+; where a tensor's numbers and gradient start, in words from the start of the arena, to fill or read many at once
+fn tn_data m:buf t:i64 -> i64
+  d = call tn_f m t 6
+  ret d
+endfn
+
+fn tn_gradat m:buf t:i64 -> i64
+  d = call tn_f m t 7
+  ret d
+endfn
+
+; everything made after tn_mark is thrown away by tn_reset: mark after the weights, reset after each step
+fn tn_mark m:buf
+  n = ld32 m 1
+  st32 m 4 n
+  n = ld32 m 2
+  st32 m 5 n
+endfn
+
+fn tn_reset m:buf
+  n = ld32 m 4
+  st32 m 1 n
+  n = ld32 m 5
+  st32 m 2 n
+endfn
+
+; fill with evenly spread random numbers from lo to hi (both f32)
+fn tn_uniform m:buf t:i64 lo:i64 hi:i64
+  s = call tn_f m t 1
+  d = call tn_f m t 6
+  r = ld32 m 7
+  w = f32sub hi lo
+  e = add d s
+  for i d e
+    x = shl r 13
+    r = xor r x
+    r = and r 0xFFFFFFFF
+    x = shr r 17
+    r = xor r x
+    x = shl r 5
+    r = xor r x
+    r = and r 0xFFFFFFFF
+    u = shr r 8
+    u = itof u
+    u = fmul u 0.00000005960464477539063
+    u = ftof32 u
+    u = f32mul u w
+    u = f32add u lo
+    st32 m i u
+  end
+  st32 m 7 r
+endfn
+
+; ----- operations -----
+
+; b may have a's shape, or the shape of a's last dimensions (a row added to every row), or one element
+fn tn_bin m:buf op:i64 a:i64 b:i64 -> i64
+  sa = call tn_f m a 1
+  sb = call tn_f m b 1
+  if ne sb 1
+    na = call tn_ndim m a
+    nb = call tn_ndim m b
+    assert ule nb na
+    na = sub na nb
+    for k 0 nb
+      i = add na k
+      da = call tn_dim m a i
+      db = call tn_dim m b k
+      assert eq da db
+    end
+  end
+  req = call tn_f m a 11
+  r2 = call tn_f m b 11
+  req = or req r2
+  t = call tn_node m op sa req
+  call tn_same_shape m t a
+  call tn_put m t 8 a
+  call tn_put m t 9 b
+  pa = call tn_f m a 6
+  pb = call tn_f m b 6
+  po = call tn_f m t 6
+  j = 0
+  for i 0 sa
+    k = add pa i
+    x = ld32 m k
+    k = add pb j
+    y = ld32 m k
+    if eq op TN_ADD
+      x = f32add x y
+    else
+      if eq op TN_SUB
+        x = f32sub x y
+      else
+        x = f32mul x y
+      end
+    end
+    k = add po i
+    st32 m k x
+    j = add j 1
+    if uge j sb
+      j = 0
+    end
+  end
+  ret t
+endfn
+
+fn tn_add m:buf a:i64 b:i64 -> i64
+  t = call tn_bin m TN_ADD a b
+  ret t
+endfn
+
+fn tn_sub m:buf a:i64 b:i64 -> i64
+  t = call tn_bin m TN_SUB a b
+  ret t
+endfn
+
+fn tn_mul m:buf a:i64 b:i64 -> i64
+  t = call tn_bin m TN_MUL a b
+  ret t
+endfn
+
+fn tn_bin_back m:buf t:i64
+  op = call tn_f m t 0
+  a = call tn_f m t 8
+  b = call tn_f m t 9
+  sa = call tn_f m a 1
+  sb = call tn_f m b 1
+  g = call tn_f m t 7
+  pa = call tn_f m a 6
+  pb = call tn_f m b 6
+  ga = call tn_f m a 7
+  gb = call tn_f m b 7
+  j = 0
+  for i 0 sa
+    k = add g i
+    gv = ld32 m k
+    if ne ga 0
+      u = gv
+      if eq op TN_MUL
+        k = add pb j
+        y = ld32 m k
+        u = f32mul gv y
+      end
+      k = add ga i
+      v = ld32 m k
+      v = f32add v u
+      st32 m k v
+    end
+    if ne gb 0
+      u = gv
+      if eq op TN_MUL
+        k = add pa i
+        x = ld32 m k
+        u = f32mul gv x
+      end
+      k = add gb j
+      v = ld32 m k
+      if eq op TN_SUB
+        v = f32sub v u
+      else
+        v = f32add v u
+      end
+      st32 m k v
+    end
+    j = add j 1
+    if uge j sb
+      j = 0
+    end
+  end
+endfn
+
+fn tn_un m:buf op:i64 a:i64 -> i64
+  s = call tn_f m a 1
+  req = call tn_f m a 11
+  t = call tn_node m op s req
+  call tn_same_shape m t a
+  call tn_put m t 8 a
+  pa = call tn_f m a 6
+  po = call tn_f m t 6
+  for i 0 s
+    k = add pa i
+    x = ld32 m k
+    x = call tn_un1 op x
+    k = add po i
+    st32 m k x
+  end
+  ret t
+endfn
+
+fn tn_relu m:buf a:i64 -> i64
+  t = call tn_un m TN_RELU a
+  ret t
+endfn
+
+fn tn_tanh m:buf a:i64 -> i64
+  t = call tn_un m TN_TANH a
+  ret t
+endfn
+
+fn tn_sigmoid m:buf a:i64 -> i64
+  t = call tn_un m TN_SIGMOID a
+  ret t
+endfn
+
+fn tn_exp m:buf a:i64 -> i64
+  t = call tn_un m TN_EXP a
+  ret t
+endfn
+
+fn tn_log m:buf a:i64 -> i64
+  t = call tn_un m TN_LOG a
+  ret t
+endfn
+
+fn tn_un_back m:buf t:i64
+  op = call tn_f m t 0
+  a = call tn_f m t 8
+  ga = call tn_f m a 7
+  if ne ga 0
+    s = call tn_f m t 1
+    g = call tn_f m t 7
+    pa = call tn_f m a 6
+    po = call tn_f m t 6
+    for i 0 s
+      k = add g i
+      gv = ld32 m k
+      k = add po i
+      o = ld32 m k
+      if eq op TN_RELU
+        if eq o 0
+          gv = 0
+        end
+      end
+      if eq op TN_TANH
+        u = f32mul o o
+        u = f32sub 1.0f32 u
+        gv = f32mul gv u
+      end
+      if eq op TN_SIGMOID
+        u = f32sub 1.0f32 o
+        u = f32mul u o
+        gv = f32mul gv u
+      end
+      if eq op TN_EXP
+        gv = f32mul gv o
+      end
+      if eq op TN_LOG
+        k = add pa i
+        x = ld32 m k
+        gv = f32div gv x
+      end
+      k = add ga i
+      v = ld32 m k
+      v = f32add v gv
+      st32 m k v
+    end
+  end
+endfn
+
+; the sum (op TN_SUM) or the mean (op TN_MEAN) of every element, as a tensor of one element
+fn tn_red m:buf op:i64 a:i64 -> i64
+  s = call tn_f m a 1
+  req = call tn_f m a 11
+  t = call tn_node m op 1 req
+  call tn_shape m t 1 0
+  call tn_put m t 8 a
+  pa = call tn_f m a 6
+  acc = 0.0
+  e = add pa s
+  for i pa e
+    x = ld32 m i
+    x = f32tof x
+    acc = fadd acc x
+  end
+  if eq op TN_MEAN
+    n = itof s
+    acc = fdiv acc n
+  end
+  acc = ftof32 acc
+  po = call tn_f m t 6
+  st32 m po acc
+  ret t
+endfn
+
+fn tn_sum m:buf a:i64 -> i64
+  t = call tn_red m TN_SUM a
+  ret t
+endfn
+
+fn tn_mean m:buf a:i64 -> i64
+  t = call tn_red m TN_MEAN a
+  ret t
+endfn
+
+fn tn_red_back m:buf t:i64
+  op = call tn_f m t 0
+  a = call tn_f m t 8
+  ga = call tn_f m a 7
+  if ne ga 0
+    s = call tn_f m a 1
+    g = call tn_f m t 7
+    gv = ld32 m g
+    if eq op TN_MEAN
+      n = itof s
+      n = ftof32 n
+      gv = f32div gv n
+    end
+    e = add ga s
+    for i ga e
+      v = ld32 m i
+      v = f32add v gv
+      st32 m i v
+    end
+  end
+endfn
+
+; (r x k) times (k x c) gives (r x c)
+fn tn_matmul m:buf a:i64 b:i64 -> i64
+  n = call tn_ndim m a
+  assert eq n 2
+  n = call tn_ndim m b
+  assert eq n 2
+  r = call tn_f m a 2
+  kk = call tn_f m a 3
+  n = call tn_f m b 2
+  c = call tn_f m b 3
+  assert eq kk n
+  req = call tn_f m a 11
+  n = call tn_f m b 11
+  req = or req n
+  n = mul r c
+  t = call tn_node m TN_MATMUL n req
+  call tn_shape m t r c
+  call tn_put m t 8 a
+  call tn_put m t 9 b
+  pa = call tn_f m a 6
+  pb = call tn_f m b 6
+  po = call tn_f m t 6
+  for i 0 r
+    orow = mul i c
+    orow = add orow po
+    oend = add orow c
+    for q 0 kk
+      x = ld32 m pa
+      pa = add pa 1
+      bi = mul q c
+      bi = add bi pb
+      for o orow oend
+        y = ld32 m bi
+        bi = add bi 1
+        y = f32mul x y
+        v = ld32 m o
+        v = f32add v y
+        st32 m o v
+      end
+    end
+  end
+  ret t
+endfn
+
+fn tn_matmul_back m:buf t:i64
+  a = call tn_f m t 8
+  b = call tn_f m t 9
+  r = call tn_f m a 2
+  kk = call tn_f m a 3
+  c = call tn_f m b 3
+  g = call tn_f m t 7
+  pa = call tn_f m a 6
+  pb = call tn_f m b 6
+  ga = call tn_f m a 7
+  gb = call tn_f m b 7
+  for i 0 r
+    grow = mul i c
+    grow = add grow g
+    gend = add grow c
+    for q 0 kk
+      a = mul i kk
+      a = add a q
+      b = mul q c
+      if ne ga 0
+        bi = add b pb
+        acc = 0
+        for o grow gend
+          gv = ld32 m o
+          y = ld32 m bi
+          bi = add bi 1
+          y = f32mul gv y
+          acc = f32add acc y
+        end
+        o2 = add ga a
+        v = ld32 m o2
+        v = f32add v acc
+        st32 m o2 v
+      end
+      if ne gb 0
+        o2 = add pa a
+        x = ld32 m o2
+        bi = add b gb
+        for o grow gend
+          gv = ld32 m o
+          gv = f32mul gv x
+          v = ld32 m bi
+          v = f32add v gv
+          st32 m bi v
+          bi = add bi 1
+        end
+      end
+    end
+  end
+endfn
+
+; rows and columns swapped
+fn tn_t m:buf a:i64 -> i64
+  n = call tn_ndim m a
+  assert eq n 2
+  r = call tn_f m a 2
+  c = call tn_f m a 3
+  req = call tn_f m a 11
+  s = mul r c
+  t = call tn_node m TN_T s req
+  call tn_shape m t c r
+  call tn_put m t 8 a
+  pa = call tn_f m a 6
+  po = call tn_f m t 6
+  for i 0 r
+    for j 0 c
+      x = ld32 m pa
+      pa = add pa 1
+      o = mul j r
+      o = add o i
+      o = add o po
+      st32 m o x
+    end
+  end
+  ret t
+endfn
+
+fn tn_t_back m:buf t:i64
+  a = call tn_f m t 8
+  ga = call tn_f m a 7
+  if ne ga 0
+    r = call tn_f m a 2
+    c = call tn_f m a 3
+    g = call tn_f m t 7
+    for i 0 r
+      for j 0 c
+        o = mul j r
+        o = add o i
+        o = add o g
+        gv = ld32 m o
+        v = ld32 m ga
+        v = f32add v gv
+        st32 m ga v
+        ga = add ga 1
+      end
+    end
+  end
+endfn
+
+; log of the sum of exp over c numbers starting at word p, in f64
+fn tn_lse m:buf p:i64 c:i64 -> i64
+  mx = ld32 m p
+  mx = f32tof mx
+  e = add p c
+  for i p e
+    x = ld32 m i
+    x = f32tof x
+    q = flt mx x
+    if ne q 0
+      mx = x
+    end
+  end
+  s = 0.0
+  for i p e
+    x = ld32 m i
+    x = f32tof x
+    x = fsub x mx
+    x = call tn_exp64 x
+    s = fadd s x
+  end
+  s = call tn_log64 s
+  s = fadd s mx
+  ret s
+endfn
+
+; cross entropy, as torch.nn.functional.cross_entropy: a is (rows x classes) of scores, b holds one class
+; number per row, stored as plain integers with tn_set. The result is the mean over the rows.
+fn tn_xent m:buf a:i64 b:i64 -> i64
+  n = call tn_ndim m a
+  assert eq n 2
+  r = call tn_f m a 2
+  c = call tn_f m a 3
+  sb = call tn_f m b 1
+  assert eq sb r
+  req = call tn_f m a 11
+  t = call tn_node m TN_XENT 1 req
+  call tn_shape m t 1 0
+  call tn_put m t 8 a
+  call tn_put m t 9 b
+  pa = call tn_f m a 6
+  pb = call tn_f m b 6
+  acc = 0.0
+  for i 0 r
+    p = mul i c
+    p = add p pa
+    l = call tn_lse m p c
+    k = add pb i
+    k = ld32 m k
+    assert ult k c
+    k = add k p
+    x = ld32 m k
+    x = f32tof x
+    l = fsub l x
+    acc = fadd acc l
+  end
+  n = itof r
+  acc = fdiv acc n
+  acc = ftof32 acc
+  po = call tn_f m t 6
+  st32 m po acc
+  ret t
+endfn
+
+fn tn_xent_back m:buf t:i64
+  a = call tn_f m t 8
+  b = call tn_f m t 9
+  ga = call tn_f m a 7
+  if ne ga 0
+    r = call tn_f m a 2
+    c = call tn_f m a 3
+    pa = call tn_f m a 6
+    pb = call tn_f m b 6
+    g = call tn_f m t 7
+    gv = ld32 m g
+    gv = f32tof gv
+    n = itof r
+    gv = fdiv gv n
+    for i 0 r
+      p = mul i c
+      p = add p pa
+      l = call tn_lse m p c
+      k = add pb i
+      tg = ld32 m k
+      for j 0 c
+        k = add p j
+        x = ld32 m k
+        x = f32tof x
+        x = fsub x l
+        x = call tn_exp64 x
+        if eq j tg
+          x = fsub x 1.0
+        end
+        x = fmul x gv
+        x = ftof32 x
+        v = ld32 m ga
+        v = f32add v x
+        st32 m ga v
+        ga = add ga 1
+      end
+    end
+  end
+endfn
+
+; ----- gradients and learning -----
+
+; like loss.backward(): fills the gradient of everything the loss was made from. The loss has one element.
+fn tn_backward m:buf loss:i64
+  s = call tn_f m loss 1
+  assert eq s 1
+  g = call tn_f m loss 7
+  assert ne g 0
+  st32 m g 1.0f32
+  i = loss
+  loop
+    op = call tn_f m i 0
+    g = call tn_f m i 7
+    if ne g 0
+      if ne op 0
+        if ule op TN_MUL
+          call tn_bin_back m i
+        end
+        if eq op TN_MATMUL
+          call tn_matmul_back m i
+        end
+        if uge op TN_RELU
+          if ule op TN_LOG
+            call tn_un_back m i
+          end
+        end
+        if eq op TN_SUM
+          call tn_red_back m i
+        end
+        if eq op TN_MEAN
+          call tn_red_back m i
+        end
+        if eq op TN_XENT
+          call tn_xent_back m i
+        end
+        if eq op TN_T
+          call tn_t_back m i
+        end
+      end
+    end
+    if eq i 0
+      break
+    end
+    i = sub i 1
+  end
+endfn
+
+; like optimizer.zero_grad(): the gradients of the weights back to zero
+fn tn_zero_grad m:buf
+  n = ld32 m 1
+  for t 0 n
+    op = call tn_f m t 0
+    g = call tn_f m t 7
+    if eq op 0
+      if ne g 0
+        s = call tn_f m t 1
+        e = add g s
+        for i g e
+          st32 m i 0
+        end
+      end
+    end
+  end
+endfn
+
+; like torch.optim.SGD(lr).step(): every weight moves against its gradient; lr is f32
+fn tn_sgd m:buf lr:i64
+  n = ld32 m 1
+  for t 0 n
+    op = call tn_f m t 0
+    g = call tn_f m t 7
+    if eq op 0
+      if ne g 0
+        s = call tn_f m t 1
+        d = call tn_f m t 6
+        for i 0 s
+          k = add g i
+          gv = ld32 m k
+          gv = f32mul gv lr
+          k = add d i
+          v = ld32 m k
+          v = f32sub v gv
+          st32 m k v
+        end
+      end
+    end
+  end
+endfn

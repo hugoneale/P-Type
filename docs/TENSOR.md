@@ -1,0 +1,66 @@
+# Tensor P-Type: tensors with automatic gradients
+
+[`lib/tn.p`](../lib/tn.p) is the start of a PyTorch for P-Type: tensors of 32-bit floats, operations that remember what
+they were made from, `tn_backward` to get gradients, and a step of gradient descent. `tests/test_tn.py` compares every
+operation, every gradient and a trained network with PyTorch itself.
+
+```text
+h = call tn_matmul m x w1          ; h = torch.tanh(x @ w1 + b1)
+h = call tn_add m h b1
+h = call tn_tanh m h
+o = call tn_matmul m h w2          ; o = h @ w2 + b2
+o = call tn_add m o b2
+l = call tn_xent m o y             ; l = F.cross_entropy(o, y)
+call tn_backward m l               ; l.backward()
+call tn_sgd m lr                   ; opt.step()
+```
+
+[`examples/tn/mlp.p`](../examples/tn/mlp.p) is that network whole. Build with `cat lib/tn.p yours.p`.
+
+## The arena
+
+P-Type has no heap and no pointers, so a program hands the library one buf, the arena, and everything lives in it:
+the table of tensors, their numbers and their gradients. A tensor is a number (its row in the table). Every position
+is counted from the start of the arena, so an arena can be written to a file or sent to another computer as it is.
+`tn_init m N` prepares an arena for up to N tensors. `tn_mark` after the weights are made and `tn_reset` before each
+step throw the step's working tensors away and keep the weights.
+
+## Functions
+
+| PyTorch | Tensor P-Type | Notes |
+|---|---|---|
+| `torch.zeros(3, 4)` | `t = call tn_new m 3 4 0 0` | up to four dimensions; 0 for the ones not wanted |
+| `t.requires_grad_()` | `call tn_param m t` | |
+| `t[i]`, `t[i] = v`, `t.grad[i]` | `tn_get m t i`, `tn_set m t i v`, `tn_grad m t i` | values are f32 bits; `tn_data`, `tn_gradat` give the word where they start |
+| `t.numel()`, `t.shape[k]`, `t.dim()` | `tn_size`, `tn_dim m t k`, `tn_ndim` | |
+| `a + b`, `a - b`, `a * b` | `tn_add`, `tn_sub`, `tn_mul` | b may be a's shape, the shape of a's last dimensions, or one element |
+| `a @ b` | `tn_matmul` | two dimensions |
+| `a.t()` | `tn_t` | |
+| `relu tanh sigmoid exp log` | `tn_relu tn_tanh tn_sigmoid tn_exp tn_log` | |
+| `a.sum()`, `a.mean()` | `tn_sum`, `tn_mean` | over every element |
+| `F.cross_entropy(a, y)` | `tn_xent m a y` | y holds class numbers as integers |
+| `loss.backward()` | `call tn_backward m loss` | |
+| `opt.zero_grad()`, `SGD.step()` | `tn_zero_grad m`, `tn_sgd m lr` | |
+| `torch.rand` scaled | `tn_uniform m t lo hi` | |
+
+A wrong shape, a full arena, an element past the end or a class number out of range trap. They never read other memory.
+
+## How close to PyTorch
+
+Measured by `tests/test_tn.py` against PyTorch 2.16 on this processor, single precision:
+
+- Values and gradients of all 20 operation cases agree to 2 parts in 100,000 or better.
+- A two-layer network trained for 200 steps from the same start ends at the same loss (0.0230) and the same weights to
+  within half a percent.
+- `exp`, `log` and `tanh` are written in P-Type, as the language has only `+ - * /` and the square root. In double
+  precision they are within one unit in the last place of the C library for `exp` and `log`.
+- The VM and native x86-64 give the same bits.
+
+## What it is not yet
+
+- **Speed.** A 256 x 256 matrix multiply takes 41 ms here; PyTorch takes 0.4 ms on one thread. Each multiply is one
+  scalar instruction with its own bounds check. Vector operations on floats in the language are what closes most of that.
+- **Where it runs.** The reference toolchain (VM and x86-64). `pc`, which builds NeOS, has no floating point yet, and
+  NeOS does not keep floating-point state for its programs yet. Both are needed before this runs inside NeOS.
+- **Not there yet:** convolution, attention and normalisation layers, Adam, reading model files, 16-bit and 8-bit numbers,
+  graphics cards.

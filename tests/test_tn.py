@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""lib/tn.p (tensors and automatic gradients) against PyTorch.
+Every operation's result and gradients, a network trained for 200 steps, the traps for wrong shapes, and that the VM and
+native x86-64 give the same bits. With PyTorch installed the comparison is live (and --record rewrites tests/data/tn_expect.json);
+without it the recorded PyTorch numbers are used."""
+import os, sys, struct, json, math, random, tempfile, time
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, 'compiler'))
+import pcli
+from pcore import run_vm, Buf, PTrap
+try:
+    import torch
+    torch.set_num_threads(1)
+except Exception:
+    torch = None
+RECORD = '--record' in sys.argv
+EXPECT = os.path.join(HERE, 'data', 'tn_expect.json')
+if RECORD and torch is None: sys.exit('--record needs PyTorch')
+expect = {} if RECORD or not os.path.exists(EXPECT) else json.load(open(EXPECT))
+
+src = open(os.path.join(ROOT, 'lib/tn.p')).read() + open(os.path.join(ROOT, 'examples/tn/mlp.p')).read()
+with tempfile.NamedTemporaryFile('w', suffix='.p', delete=False) as f: f.write(src); tmp = f.name
+mod, info = pcli.front(tmp, keep_all=True); os.unlink(tmp)
+native = pcli.Native(mod, info['back']) if pcli.host_has_native() else None
+
+f2b = lambda x: struct.unpack('<I', struct.pack('<f', x))[0]
+b2f = lambda u: struct.unpack('<f', struct.pack('<I', u & 0xFFFFFFFF))[0]
+d2b = lambda x: struct.unpack('<Q', struct.pack('<d', x))[0]
+b2d = lambda u: struct.unpack('<d', struct.pack('<Q', u & (2**64 - 1)))[0]
+
+class Arena:
+    """an arena and the calls on it, on the VM or natively"""
+    def __init__(self, size=1 << 16, nodes=64, vm=False):
+        self.m, self.vm = bytearray(size), vm
+        self('tn_init', nodes)
+    def __call__(self, fn, *a):
+        if self.vm: return run_vm(mod, fn, [Buf(self.m)] + [x & (2**64 - 1) for x in a], fuel=10**10)
+        return native.call(fn, [self.m] + list(a))
+    def tensor(self, rows, shape=None, ints=False):
+        flat = rows if shape else [v for r in rows for v in (r if isinstance(r, list) else [r])]
+        if shape is None: shape = [len(rows)] + ([len(rows[0])] if isinstance(rows[0], list) else [])
+        t = self('tn_new', *(list(shape) + [0] * (4 - len(shape))))
+        at = self('tn_data', t) * 4
+        self.m[at:at + 4 * len(flat)] = struct.pack(f'<{len(flat)}I', *[(v if ints else f2b(v)) for v in flat])
+        return t
+    def read(self, t, grad=False):
+        n, at = self('tn_size', t), self('tn_gradat' if grad else 'tn_data', t) * 4
+        return list(struct.unpack(f'<{n}f', self.m[at:at + 4 * n]))
+
+bad = checks = 0
+def check(name, got, want, rtol=2e-5, atol=2e-6):
+    global bad, checks
+    checks += 1
+    ok = len(got) == len(want) and all((g != g and w != w) or g == w or abs(g - w) <= atol + rtol * abs(w) for g, w in zip(got, want))
+    if not ok:
+        bad += 1; print('MISMATCH', name, got[:6], want[:6])
+
+def wanted(name, compute):
+    """the PyTorch answer: computed now if PyTorch is here, else the recorded one"""
+    if torch is not None:
+        v = compute(); expect[name] = v; return v
+    return expect[name]
+
+# 1. exp, log, tanh in f64 against the C library
+R = random.Random(11)
+for fn, ref, lo, hi in (('tn_exp64', math.exp, -100, 88), ('tn_log64', math.log, 1e-30, 1e30), ('tn_tanh64', math.tanh, -25, 25)):
+    worst = 0
+    for i in range(3000):
+        x = R.uniform(lo, hi) if fn != 'tn_log64' else math.exp(R.uniform(-69, 69))
+        if i < 200 and fn != 'tn_log64': x = R.uniform(-1e-3, 1e-3)
+        got = b2d(native.call(fn, [d2b(x)]) if native else run_vm(mod, fn, [d2b(x)]))
+        w = ref(x); worst = max(worst, abs(got - w) / max(abs(w), 1e-300))
+    checks += 1
+    if worst > (2e-12 if fn == 'tn_tanh64' else 4e-15): bad += 1; print('MISMATCH', fn, 'relative error', worst)
+    else: print(f'{fn}: worst relative error {worst:.1e} over 3000 values')
+
+# 2. every operation: value and gradients
+def rnd(shape, lo=-2.0, hi=2.0, seed=0):
+    r = random.Random(seed); n = 1
+    for d in shape: n *= d
+    return [b2f(f2b(r.uniform(lo, hi))) for _ in range(n)]
+
+CASES = [  # name, op, shape a, shape b (None = one input), range of a
+    ('add', 'tn_add', (3, 4), (3, 4), (-2, 2)), ('add_row', 'tn_add', (3, 4), (4,), (-2, 2)), ('add_one', 'tn_add', (3, 4), (1,), (-2, 2)),
+    ('sub', 'tn_sub', (5, 2), (5, 2), (-2, 2)), ('sub_row', 'tn_sub', (5, 2), (2,), (-2, 2)),
+    ('mul', 'tn_mul', (2, 3, 4), (2, 3, 4), (-2, 2)), ('mul_row', 'tn_mul', (2, 3, 4), (3, 4), (-2, 2)), ('mul_4d', 'tn_mul', (2, 2, 3, 2), (2,), (-2, 2)),
+    ('matmul', 'tn_matmul', (4, 5), (5, 3), (-2, 2)), ('matmul_1', 'tn_matmul', (1, 7), (7, 1), (-2, 2)), ('matmul_big', 'tn_matmul', (17, 9), (9, 13), (-1, 1)),
+    ('relu', 'tn_relu', (4, 6), None, (-2, 2)), ('tanh', 'tn_tanh', (4, 6), None, (-4, 4)), ('tanh_small', 'tn_tanh', (10,), None, (-1e-3, 1e-3)),
+    ('sigmoid', 'tn_sigmoid', (4, 6), None, (-8, 8)), ('exp', 'tn_exp', (4, 6), None, (-5, 5)), ('log', 'tn_log', (4, 6), None, (0.01, 9)),
+    ('sum', 'tn_sum', (6, 7), None, (-2, 2)), ('mean', 'tn_mean', (6, 7), None, (-2, 2)), ('t', 'tn_t', (3, 5), None, (-2, 2)),
+]
+TORCH = dict(tn_add=lambda a, b: a + b, tn_sub=lambda a, b: a - b, tn_mul=lambda a, b: a * b, tn_matmul=lambda a, b: a @ b,
+             tn_relu=lambda a: torch.relu(a), tn_tanh=lambda a: torch.tanh(a), tn_sigmoid=lambda a: torch.sigmoid(a), tn_exp=lambda a: torch.exp(a),
+             tn_log=lambda a: torch.log(a), tn_sum=lambda a: a.sum(), tn_mean=lambda a: a.mean(), tn_t=lambda a: a.t()) if torch else {}
+
+def run_case(case, vm):
+    name, op, sa, sb, (lo, hi) = case
+    A = Arena(vm=vm)
+    va = rnd(sa, lo, hi, 1); vb = rnd(sb, -2, 2, 2) if sb else None
+    n = 1
+    for d in sa: n *= d
+    a = A.tensor(va, sa); A('tn_param', a)
+    ins = [a]
+    if sb: b = A.tensor(vb, sb); A('tn_param', b); ins.append(b)
+    out = A(op, *ins)
+    # a weighting makes every element's gradient different: loss = sum(out * w)
+    k = A('tn_size', out); vw = rnd((k,), -1, 1, 3); w = A.tensor(vw, [A('tn_dim', out, i) for i in range(A('tn_ndim', out))])
+    loss = A('tn_sum', A('tn_mul', out, w)); A('tn_backward', loss)
+    return [A.read(out), A.read(a, True)] + ([A.read(b, True)] if sb else []) + [A.read(loss)], (va, vb, vw)
+
+def torch_case(case, vals):
+    name, op, sa, sb, _ = case; va, vb, vw = vals
+    a = torch.tensor(va).reshape(sa).requires_grad_()
+    ins = [a] + ([torch.tensor(vb).reshape(sb).requires_grad_()] if sb else [])
+    out = TORCH[op](*ins); loss = (out * torch.tensor(vw).reshape(out.shape)).sum(); loss.backward()
+    return [out.detach().flatten().tolist()] + [t.grad.flatten().tolist() for t in ins] + [[loss.item()]]
+
+for case in CASES:
+    got, vals = run_case(case, vm=native is None)
+    want = wanted('op_' + case[0], lambda: torch_case(case, vals))
+    for part, g, w in zip(('value', 'grad a', 'grad b' if case[3] else 'loss', 'loss'), got, want): check(f'{case[0]} {part}', g, w)
+    if native:                                # the VM and the processor must agree to the bit
+        vmgot, _ = run_case(case, vm=True); checks += 1
+        if [[f2b(x) for x in p] for p in vmgot] != [[f2b(x) for x in p] for p in got]: bad += 1; print('VM and native differ:', case[0])
+print(f'{len(CASES)} operations: values and gradients agree with PyTorch' + (' (recorded)' if torch is None else f' {torch.__version__}'))
+
+# 3. cross entropy
+def xent(vm):
+    A = Arena(vm=vm); lg = rnd((6, 5), -3, 3, 4); y = [0, 4, 2, 2, 1, 3]
+    a = A.tensor(lg, (6, 5)); A('tn_param', a); b = A.tensor(y, (6,), ints=True)
+    l = A('tn_xent', a, b); A('tn_backward', l)
+    return [A.read(l), A.read(a, True)], (lg, y)
+got, (lg, y) = xent(native is None)
+def torch_xent():
+    a = torch.tensor(lg).reshape(6, 5).requires_grad_(); l = torch.nn.functional.cross_entropy(a, torch.tensor(y)); l.backward()
+    return [[l.item()], a.grad.flatten().tolist()]
+want = wanted('xent', torch_xent)
+check('cross entropy', got[0], want[0]); check('cross entropy grad', got[1], want[1])
+
+# 4. a network trained for 200 steps: the same start, the same data, the same learning rate as PyTorch
+N, H, STEPS, LR = 90, 16, 200, 0.5
+r = random.Random(7); xs, ys = [], []
+for i in range(N):
+    c = i % 3; ang = c * 2.094 + r.uniform(-0.9, 0.9); rad = r.uniform(0.3, 1.5)
+    xs += [b2f(f2b(rad * math.cos(ang))), b2f(f2b(rad * math.sin(ang)))]; ys.append(c)
+w1, b1, w2, b2 = rnd((2, H), -0.7, 0.7, 20), rnd((H,), -0.1, 0.1, 21), rnd((H, 3), -0.25, 0.25, 22), rnd((3,), -0.1, 0.1, 23)
+def train(vm, steps):
+    A = Arena(size=1 << 18, vm=vm)
+    A.tensor(xs, (N, 2)); A.tensor(ys, (N,), ints=True)
+    ps = [A.tensor(w1, (2, H)), A.tensor(b1, (H,)), A.tensor(w2, (H, 3)), A.tensor(b2, (3,))]
+    for p in ps: A('tn_param', p)
+    A('tn_mark')
+    first = b2f(A('mlp_step', f2b(LR))); t0 = time.time()
+    last = b2f(A('mlp_train', steps - 1, f2b(LR)))
+    return [[first, last]] + [A.read(p) for p in ps], time.time() - t0
+def torch_train():
+    x = torch.tensor(xs).reshape(N, 2); y = torch.tensor(ys)
+    ps = [torch.tensor(v).reshape(s).requires_grad_() for v, s in ((w1, (2, H)), (b1, (H,)), (w2, (H, 3)), (b2, (3,)))]
+    opt = torch.optim.SGD(ps, lr=LR); losses = []; t0 = time.time()
+    for _ in range(STEPS):
+        loss = torch.nn.functional.cross_entropy(torch.tanh(x @ ps[0] + ps[1]) @ ps[2] + ps[3], y)
+        opt.zero_grad(); loss.backward(); opt.step(); losses.append(loss.item())
+    return [[losses[0], losses[-1]]] + [p.detach().flatten().tolist() for p in ps], time.time() - t0
+got, secs = train(native is None, STEPS if native else 3)
+if native:
+    want = wanted('train', lambda: torch_train()[0])
+    check('training: first and last loss', got[0], want[0], rtol=2e-3)
+    for i, nm in enumerate(('w1', 'b1', 'w2', 'b2')): check(f'training: {nm} after {STEPS} steps', got[i + 1], want[i + 1], rtol=5e-3, atol=5e-4)
+    print(f'training: loss {got[0][0]:.4f} -> {got[0][1]:.4f} in {STEPS} steps ({secs * 1000:.0f} ms); PyTorch {want[0][0]:.4f} -> {want[0][1]:.4f}')
+    checks += 1
+    if not got[0][1] < 0.5 * got[0][0]: bad += 1; print('MISMATCH: the network did not learn')
+    vmgot, _ = train(True, 3); ngot, _ = train(False, 3); checks += 1
+    if vmgot != ngot: bad += 1; print('VM and native differ after 3 training steps')
+
+# 5. wrong shapes and a full arena trap, they do not read the wrong memory
+def traps(build):
+    try: build(Arena(vm=True)); return False
+    except PTrap: return True
+def shape_trap(op, sa, sb):
+    def go(A): A(op, A.tensor(rnd(sa), sa), A.tensor(rnd(sb), sb))
+    return go
+def full(A):
+    for _ in range(100): A('tn_new', 64, 64, 0, 0)
+def no_grad(A): A('tn_backward', A('tn_sum', A.tensor(rnd((3,)), (3,))))
+for nm, b in (('add shapes', shape_trap('tn_add', (3, 4), (3,))), ('matmul shapes', shape_trap('tn_matmul', (3, 4), (3, 4))), ('arena full', full),
+              ('backward without a weight', no_grad), ('element past the end', lambda A: A('tn_get', A.tensor(rnd((3,)), (3,)), 3)),
+              ('class out of range', lambda A: A('tn_xent', A.tensor(rnd((2, 3)), (2, 3)), A.tensor([1, 3], (2,), ints=True)))):
+    checks += 1
+    if not traps(b): bad += 1; print('NO TRAP:', nm)
+
+if RECORD:
+    os.makedirs(os.path.dirname(EXPECT), exist_ok=True); json.dump(expect, open(EXPECT, 'w')); print('recorded', EXPECT)
+print(f'test_tn: {checks} checks, {bad} failed' + ('' if native else ' (VM only: no native x86-64 here)'))
+sys.exit(1 if bad else 0)

@@ -4,6 +4,7 @@
 base:
 	.word vadd8-base, vadd16-base, vadd32-base, vadd64-base, vsub8-base, vsub16-base, vsub32-base, vsub64-base
 	.word vand-base, vor-base, vxor-base, vminu8-base, vmaxu8-base, vcopy-base, vfill8-base, vsum8-base, veq-base, vfind8-base
+	.word vf32add-base, vf32sub-base, vf32mul-base, vf32div-base, vf32scal-base, vf32axpy-base, vf32dot-base, vf32sum-base
 vbad:	mov x0, #1
 	ret
 .macro OVL r
@@ -149,3 +150,133 @@ vfind8:	and x2, x2, #0xff
 	b 1b
 2:	mov x0, x6
 	ret
+
+// ---------------------------------------------------------------- f32 elements
+// Every NaN that comes out is the one NaN 0x7FC00000. Element by element these are scalar loops; the sums use NEON.
+.macro FCAN
+	fcmp s0, s0
+	b.vc 8f
+	movz w10, #0x7fc0, lsl #16
+	fmov s0, w10
+8:
+.endm
+.macro FBIN name, ins
+\name:	cmp x3, x1
+	b.ne vbad
+	cmp x5, x1
+	b.ne vbad
+	tst x1, #3
+	b.ne vbad
+	OVL x2
+	OVL x4
+	mov x6, #0
+1:	cmp x6, x1
+	b.hs 2f
+	ldr s0, [x2, x6]
+	ldr s1, [x4, x6]
+	\ins s0, s0, s1
+	FCAN
+	str s0, [x0, x6]
+	add x6, x6, #4
+	b 1b
+2:	mov x0, #0
+	ret
+.endm
+	FBIN vf32add, fadd
+	FBIN vf32sub, fsub
+	FBIN vf32mul, fmul
+	FBIN vf32div, fdiv
+.macro FSC name, axpy
+\name:	cmp x3, x1
+	b.ne vbad
+	tst x1, #3
+	b.ne vbad
+	OVL x2
+	fmov s2, w4
+	mov x6, #0
+1:	cmp x6, x1
+	b.hs 2f
+	ldr s0, [x2, x6]
+	fmul s0, s0, s2
+.if \axpy
+	ldr s1, [x0, x6]
+	fadd s0, s1, s0
+.endif
+	FCAN
+	str s0, [x0, x6]
+	add x6, x6, #4
+	b 1b
+2:	mov x0, #0
+	ret
+.endm
+	FSC vf32scal, 0
+	FSC vf32axpy, 1
+// eight running sums, element i into sum i mod 8 (v4 holds sums 0..3, v5 sums 4..7), then ((s0+s4)+(s2+s6)) + ((s1+s5)+(s3+s7)).
+// A short last block is filled with zeros on the stack.
+.macro FRED name, dot
+\name:	cmp x1, #4
+	b.ne vbad
+.if \dot
+	cmp x5, x3
+	b.ne vbad
+.endif
+	tst x3, #3
+	b.ne vbad
+	movi v4.4s, #0
+	movi v5.4s, #0
+	mov x6, #0
+1:	add x7, x6, #32
+	cmp x7, x3
+	b.hi 2f
+	add x8, x2, x6
+	ld1 {v0.4s, v1.4s}, [x8]
+.if \dot
+	add x8, x4, x6
+	ld1 {v2.4s, v3.4s}, [x8]
+	fmul v0.4s, v0.4s, v2.4s
+	fmul v1.4s, v1.4s, v3.4s
+.endif
+	fadd v4.4s, v4.4s, v0.4s
+	fadd v5.4s, v5.4s, v1.4s
+	add x6, x6, #32
+	b 1b
+2:	cmp x6, x3
+	b.hs 4f
+	sub sp, sp, #64
+	stp xzr, xzr, [sp]
+	stp xzr, xzr, [sp, #16]
+	stp xzr, xzr, [sp, #32]
+	stp xzr, xzr, [sp, #48]
+	mov x7, sp
+3:	ldr w8, [x2, x6]
+	str w8, [x7]
+.if \dot
+	ldr w8, [x4, x6]
+	str w8, [x7, #32]
+.endif
+	add x6, x6, #4
+	add x7, x7, #4
+	cmp x6, x3
+	b.lo 3b
+	mov x8, sp
+	ld1 {v0.4s, v1.4s}, [x8], #32
+.if \dot
+	ld1 {v2.4s, v3.4s}, [x8]
+	fmul v0.4s, v0.4s, v2.4s
+	fmul v1.4s, v1.4s, v3.4s
+.endif
+	fadd v4.4s, v4.4s, v0.4s
+	fadd v5.4s, v5.4s, v1.4s
+	add sp, sp, #64
+4:	fadd v4.4s, v4.4s, v5.4s
+	ext v0.16b, v4.16b, v4.16b, #8
+	fadd v4.4s, v4.4s, v0.4s
+	mov s1, v4.s[1]
+	fadd s0, s4, s1
+	FCAN
+	str s0, [x0]
+	mov x0, #0
+	ret
+.endm
+	FRED vf32dot, 1
+	FRED vf32sum, 0

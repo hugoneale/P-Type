@@ -350,6 +350,13 @@ Whole-buffer operations, checked once, then run with SIMD:
 | `vadd8 D A B` (`16 32 64`), `vsub8 ...`, `vand` `vor` `vxor`, `vminu8` `vmaxu8` | D[i] = A[i] op B[i] per element |
 | `vcopy D A`, `vfill8 D V` | copy, fill with a byte |
 | `x = vsum8 A`, `x = veq A B`, `x = vfind8 A V` | sum of bytes; 1 if equal; index of the first byte V (or len) |
+| `vf32add D A B`, `vf32sub`, `vf32mul`, `vf32div` | f32 elements: D[i] = A[i] op B[i], the bits `f32add` .. `f32div` give |
+| `vf32scal D A x`, `vf32axpy D A x` | D[i] = A[i] * x; D[i] = D[i] + x * A[i] (the product is rounded, then the sum: no fused multiply-add) |
+| `vf32dot R A B`, `vf32sum R A` | R, a buf of 4 bytes, gets the sum of A[i] * B[i], or of A[i] |
+The order of a sum is part of the language, so `vf32dot` and `vf32sum` give the same bits on every machine: eight running sums that
+start at +0.0, element i added to sum i mod 8, then ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7)). That is the order two SSE
+or NEON registers add in, and one AVX register. Every NaN that comes out of an f32 operation is `0x7FC00000`.
+
 They **trap** if lengths differ, if the length is not a multiple of the element size, or if a source **partially** overlaps the destination (an exact overlap, `vadd8 d d b`, is fine). So there is no aliasing surprise and no undefined case. x86-64 runs them with SSE2 (`compiler/rt/x86_64.asm`); AArch64 and RISC-V use scalar assembly loops for now (NEON and RVV are next). Per-element SIMD values (vector registers in slots) are not in the language yet.
 
 ## Function pointers

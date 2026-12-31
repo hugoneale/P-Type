@@ -34,7 +34,14 @@ SYS_HW = ('rdtsc', 'cli', 'sti', 'hlt')
 VECS = {'vadd8': (3, 0, 0, 1), 'vadd16': (3, 0, 0, 2), 'vadd32': (3, 0, 0, 4), 'vadd64': (3, 0, 0, 8),
         'vsub8': (3, 0, 0, 1), 'vsub16': (3, 0, 0, 2), 'vsub32': (3, 0, 0, 4), 'vsub64': (3, 0, 0, 8),
         'vand': (3, 0, 0, 1), 'vor': (3, 0, 0, 1), 'vxor': (3, 0, 0, 1), 'vminu8': (3, 0, 0, 1), 'vmaxu8': (3, 0, 0, 1),
-        'vcopy': (2, 0, 0, 1), 'vfill8': (1, 1, 0, 1), 'vsum8': (1, 0, 1, 1), 'veq': (2, 0, 1, 1), 'vfind8': (1, 1, 1, 1)}
+        'vcopy': (2, 0, 0, 1), 'vfill8': (1, 1, 0, 1), 'vsum8': (1, 0, 1, 1), 'veq': (2, 0, 1, 1), 'vfind8': (1, 1, 1, 1),
+        # f32 elements (Prism). Element by element they give what f32add .. f32div give, one NaN included.
+        'vf32add': (3, 0, 0, 4), 'vf32sub': (3, 0, 0, 4), 'vf32mul': (3, 0, 0, 4), 'vf32div': (3, 0, 0, 4),
+        'vf32scal': (2, 1, 0, 4),                             # D[i] = A[i] * x
+        'vf32axpy': (2, 1, 0, 4),                              # D[i] = D[i] + x * A[i]: the product is rounded, then the sum
+        # R is one f32 (4 bytes). Eight running sums, element i into sum i mod 8, each from +0.0; then
+        # ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7)). That order is the language, so every machine gives the same bits.
+        'vf32dot': (3, 0, 0, 4), 'vf32sum': (2, 0, 0, 4)}
 VECOPS = list(VECS)
 # bare-metal AArch64 forms (kind 'hw'): need !hw, only the bare-metal AArch64 target accepts them.
 # (op, result type, operands): 'sysreg' = named register, 'i' = integer operand, 'b' = buf operand, 'fn' = function name
@@ -1344,6 +1351,19 @@ def vec_op(op, bufs, x):
         b = bufs[0]; i = bytes(b.mem[b.off:b.off + b.n]).find(bytes([x & 0xFF])); return b.n if i < 0 else i
     if op == 'veq':
         a, b = bufs; return int(a.n == b.n and a.mem[a.off:a.off + a.n] == b.mem[b.off:b.off + b.n])
+    if op in ('vf32dot', 'vf32sum'):
+        d, a = bufs[0], bufs[1]
+        b = bufs[2] if op == 'vf32dot' else a
+        if d.n != 4 or b.n != a.n or a.n % 4:
+            raise PTrap("vector length mismatch")
+        A = struct.unpack(f'<{a.n // 4}I', bytes(a.mem[a.off:a.off + a.n]))
+        B = struct.unpack(f'<{a.n // 4}I', bytes(b.mem[b.off:b.off + b.n]))
+        s8 = [0] * 8
+        for i in range(len(A)):
+            s8[i % 8] = _f32alu('f32add', s8[i % 8], _f32alu('f32mul', A[i], B[i]) if op == 'vf32dot' else A[i])
+        ad = lambda u, v: _f32alu('f32add', u, v)
+        r = ad(ad(ad(s8[0], s8[4]), ad(s8[2], s8[6])), ad(ad(s8[1], s8[5]), ad(s8[3], s8[7])))
+        d.mem[d.off:d.off + 4] = struct.pack('<I', r); return 0
     d = bufs[0]
     if op == 'vfill8':
         d.mem[d.off:d.off + d.n] = bytes([x & 0xFF]) * d.n; return 0
@@ -1356,6 +1376,18 @@ def vec_op(op, bufs, x):
         raise PTrap("vector length is not a multiple of the element size")
     if op == 'vcopy':
         a = bufs[1]; d.mem[d.off:d.off + d.n] = bytes(a.mem[a.off:a.off + a.n]); return 0
+    if op.startswith('vf32'):
+        n = d.n // 4
+        A = struct.unpack(f'<{n}I', bytes(bufs[1].mem[bufs[1].off:bufs[1].off + d.n]))
+        if op == 'vf32scal':
+            out = [_f32alu('f32mul', u, x) for u in A]
+        elif op == 'vf32axpy':
+            D = struct.unpack(f'<{n}I', bytes(d.mem[d.off:d.off + d.n]))
+            out = [_f32alu('f32add', v, _f32alu('f32mul', x, u)) for u, v in zip(A, D)]
+        else:
+            B = struct.unpack(f'<{n}I', bytes(bufs[2].mem[bufs[2].off:bufs[2].off + d.n]))
+            out = [_f32alu('f' + op[2:], u, v) for u, v in zip(A, B)]
+        d.mem[d.off:d.off + d.n] = struct.pack(f'<{n}I', *out); return 0
     a, b = bufs[1], bufs[2]
     A, B = bytes(a.mem[a.off:a.off + a.n]), bytes(b.mem[b.off:b.off + b.n])
     out = bytearray(d.n)

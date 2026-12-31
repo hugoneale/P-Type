@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- **Bulk f32 operations (Prism), in the reference toolchain.** `vf32add vf32sub vf32mul vf32div` element by element, `vf32scal`,
+  `vf32axpy` (D += x * A), `vf32dot` and `vf32sum`. They are checked once and run with SSE2 on x86-64 (no AVX, which NeOS does
+  not switch on), NEON sums on AArch64 and scalar loops on RISC-V. The order of a sum is fixed by the language (eight running
+  sums), so the VM and all three processors give the same bits: 357 cases in `tests/test_p7.py`, NaN, traps and overlap included.
+  `pc` has them too, with the 18 older vector operations it never had: it carries the reference's SSE2 helpers and adds them only
+  to a program that uses one. All 26 agree with the reference VM on 1,872 inputs (`tests/test_pc_vec.py`). A 256 x 256 matrix
+  multiply written with `vf32axpy` runs in 3.5 ms where the scalar loop takes 28 ms, with the same bits.
+- **Floating point in `pc` (Prism).** The seventeen float operations of the reference, f64 and f32, and float literals, with the same
+  bits as the reference on 2,752 operations and 876 literals, NaN and traps included. A literal is read with whole numbers only and
+  rounded correctly, so the compiler needs no floats to build itself. `lib/tn.p`, the tensor library, built by `pc`, trains its
+  example network to the same bits as the reference after 200 steps. Float literals may now stand in a compact expression in both
+  front ends (`fadd(x, 1.5e-10)`): the sign of an exponent was read as a subtraction. `tests/test_pc_float.py`.
+- **`pc` says what is wrong, in words (Prism).** `pc: error 4 line 8` is now `pc: error 4 line 8: a name that is not a number and not a
+  constant`, followed by the line itself as it was written. Errors about the whole program (no `main`, too large) name no line. The
+  words for all 82 errors live in `selfhost/errors.txt`, which had never been written down; `tools/gen_pcerr.py` writes them into
+  `pc.p` and into the table in `selfhost/README.md`, and refuses an error that has no words. The seed grows by 7 KB.
+- **`pc` reads compact P-Type itself (the first piece of Prism).** `x = a + b * c`, `s.u32[i] += 1`, `f(x, y)`, `if a < b`, `while`,
+  `if COND break`, `ret a + b` and untyped parameters no longer need `p op` and Python between a source file and its image. A new
+  stage before pass 1 lowers such lines by the rules of the reference front end and leaves core lines alone: the NeOS image is byte for
+  byte what it was, and both front ends lower 280 NeOS files and every example here to the same lines. An error names the input line.
+  The stage is 1,900 lines of `pc.p`, written in the compact form and compiled by the compiler it is part of. The seed grows from
+  91 KB to 122 KB; the fixpoint holds. `tests/test_pc_compact.py`.
+- **Two faults of the reference lowering, found on the way.** `s[i + 1] += 2` with an index that is worked out stored to the wrong
+  place (the value read took the index's temporary); no file here or in NeOS had such a line. And `fn h isr !hw` came out of
+  `p op` as `isr:i64`.
+
+- **`p raise`: core P-Type to the compact form.** A value made on one line and used once on the next moves into that line, `x = add x e`
+  becomes `x += e`, an exit on one line, a loop that opens with an exit a `while`. The order of every load, call and store stays. `pc.p`
+  raised is 13 % shorter (6,104 to 5,336 lines), and the compiler built from it writes the seed byte for byte. `tools/raise_check.py`
+  raises a whole program and compares the image function by function, putting back any function whose machine code would differ.
+  `compiler/praise.py`, `tests/test_raise.py`. Nothing in the repository is rewritten by it yet.
+
 - **The charts show the faster `pc`.** All nine languages were measured again with the compiler of 31 December. The benchmarks now take
   the middle time of the rounds instead of the best, so one lucky round on a shared machine no longer moves a bar.
 

@@ -7,6 +7,7 @@ default rel
 base:
   dd vadd8-base, vadd16-base, vadd32-base, vadd64-base, vsub8-base, vsub16-base, vsub32-base, vsub64-base
   dd vand-base, vor-base, vxor-base, vminu8-base, vmaxu8-base, vcopy-base, vfill8-base, vsum8-base, veq-base, vfind8-base
+  dd vf32add-base, vf32sub-base, vf32mul-base, vf32div-base, vf32scal-base, vf32axpy-base, vf32dot-base, vf32sum-base
 
 vbad: mov eax, 1
   ret
@@ -283,3 +284,216 @@ vfind8:                          ; rdi a, rsi n, rdx byte -> index of first matc
 .none:
   mov rax, rsi
   ret
+
+; ---------------------------------------------------------------- f32 elements (SSE2, no AVX: NeOS switches on no more)
+; Every NaN that comes out is the one NaN 0x7FC00000, as the scalar f32 operations give, so the bits are the same everywhere.
+fcanon: times 4 dd 0x7FC00000
+
+%macro FCANON 1                 ; %1 = %1 with every NaN lane replaced (xmm7 holds fcanon; xmm5, xmm6 are scratch)
+  movaps xmm5, %1
+  cmpunordps xmm5, xmm5
+  movaps xmm6, xmm5
+  andnps xmm6, %1
+  andps xmm5, xmm7
+  orps xmm6, xmm5
+  movaps %1, xmm6
+%endmacro
+
+; FBIN name, packed op, scalar op: D[i] = A[i] op B[i].  rdi d, rsi n, rdx a, rcx an, r8 b, r9 bn
+%macro FBIN 3
+%1:
+  cmp rcx, rsi
+  jne vbad
+  cmp r9, rsi
+  jne vbad
+  test rsi, 3
+  jnz vbad
+  OVL rdx
+  OVL r8
+  movups xmm7, [fcanon]
+  xor eax, eax
+  cmp rsi, 16
+  jb %%small
+  movups xmm2, [rdx+rsi-16]     ; the last four are worked out first, from the inputs as they were
+  movups xmm3, [r8+rsi-16]
+  %2 xmm2, xmm3
+  FCANON xmm2
+  lea r10, [rsi-16]
+%%loop:
+  cmp rax, r10
+  ja %%tail
+  movups xmm0, [rdx+rax]
+  movups xmm1, [r8+rax]
+  %2 xmm0, xmm1
+  FCANON xmm0
+  movups [rdi+rax], xmm0
+  add rax, 16
+  jmp %%loop
+%%tail:
+  movups [rdi+rsi-16], xmm2
+  xor eax, eax
+  ret
+%%small:
+  cmp rax, rsi
+  jae %%done
+  movss xmm0, [rdx+rax]
+  movss xmm1, [r8+rax]
+  %3 xmm0, xmm1
+  FCANON xmm0
+  movss [rdi+rax], xmm0
+  add rax, 4
+  jmp %%small
+%%done:
+  xor eax, eax
+  ret
+%endmacro
+
+FBIN vf32add, addps, addss
+FBIN vf32sub, subps, subss
+FBIN vf32mul, mulps, mulss
+FBIN vf32div, divps, divss
+
+; FSC name, axpy: D[i] = A[i] * x, or with axpy D[i] = D[i] + x * A[i].  rdi d, rsi n, rdx a, rcx an, r8 x (an f32 in its low half)
+%macro FSC 2
+%1:
+  cmp rcx, rsi
+  jne vbad
+  test rsi, 3
+  jnz vbad
+  OVL rdx
+  movups xmm7, [fcanon]
+  movd xmm4, r8d
+  shufps xmm4, xmm4, 0
+  xor eax, eax
+  cmp rsi, 16
+  jb %%small
+  movups xmm2, [rdx+rsi-16]
+  mulps xmm2, xmm4
+%if %2
+  movups xmm3, [rdi+rsi-16]
+  addps xmm2, xmm3
+%endif
+  FCANON xmm2
+  lea r10, [rsi-16]
+%%loop:
+  cmp rax, r10
+  ja %%tail
+  movups xmm0, [rdx+rax]
+  mulps xmm0, xmm4
+%if %2
+  movups xmm1, [rdi+rax]
+  addps xmm0, xmm1
+%endif
+  FCANON xmm0
+  movups [rdi+rax], xmm0
+  add rax, 16
+  jmp %%loop
+%%tail:
+  movups [rdi+rsi-16], xmm2
+  xor eax, eax
+  ret
+%%small:
+  cmp rax, rsi
+  jae %%done
+  movss xmm0, [rdx+rax]
+  mulss xmm0, xmm4
+%if %2
+  movss xmm1, [rdi+rax]
+  addss xmm0, xmm1
+%endif
+  FCANON xmm0
+  movss [rdi+rax], xmm0
+  add rax, 4
+  jmp %%small
+%%done:
+  xor eax, eax
+  ret
+%endmacro
+
+FSC vf32scal, 0
+FSC vf32axpy, 1
+
+; FRED name, dot: R = the sum of A[i] * B[i] (dot) or of A[i], in the order the language fixes: eight running sums, element i into
+; sum i mod 8 (xmm4 holds sums 0..3, xmm5 sums 4..7), then ((s0+s4)+(s2+s6)) + ((s1+s5)+(s3+s7)). A short last block is filled
+; with zeros on the stack: adding +0.0 changes no sum, because a sum that began at +0.0 is never -0.0.
+; rdi r, rsi rn (4), rdx a, rcx an, and for dot r8 b, r9 bn
+%macro FRED 2
+%1:
+  cmp rsi, 4
+  jne vbad
+%if %2
+  cmp r9, rcx
+  jne vbad
+%endif
+  test rcx, 3
+  jnz vbad
+  xorps xmm4, xmm4
+  xorps xmm5, xmm5
+  xor eax, eax
+%%loop:
+  lea r10, [rax+32]
+  cmp r10, rcx
+  ja %%tail
+  movups xmm0, [rdx+rax]
+  movups xmm2, [rdx+rax+16]
+%if %2
+  movups xmm1, [r8+rax]
+  movups xmm3, [r8+rax+16]
+  mulps xmm0, xmm1
+  mulps xmm2, xmm3
+%endif
+  addps xmm4, xmm0
+  addps xmm5, xmm2
+  add rax, 32
+  jmp %%loop
+%%tail:
+  cmp rax, rcx
+  jae %%fin
+  sub rsp, 64
+  xorps xmm0, xmm0
+  movups [rsp], xmm0
+  movups [rsp+16], xmm0
+  movups [rsp+32], xmm0
+  movups [rsp+48], xmm0
+  xor r10d, r10d
+%%cp:
+  mov r11d, [rdx+rax]
+  mov [rsp+r10], r11d
+%if %2
+  mov r11d, [r8+rax]
+  mov [rsp+r10+32], r11d
+%endif
+  add rax, 4
+  add r10, 4
+  cmp rax, rcx
+  jb %%cp
+  movups xmm0, [rsp]
+  movups xmm2, [rsp+16]
+%if %2
+  movups xmm1, [rsp+32]
+  movups xmm3, [rsp+48]
+  mulps xmm0, xmm1
+  mulps xmm2, xmm3
+%endif
+  addps xmm4, xmm0
+  addps xmm5, xmm2
+  add rsp, 64
+%%fin:
+  addps xmm4, xmm5
+  movhlps xmm0, xmm4
+  addps xmm4, xmm0
+  movaps xmm0, xmm4
+  shufps xmm0, xmm0, 1
+  addss xmm4, xmm0
+  ucomiss xmm4, xmm4
+  jnp %%ok
+  mov eax, 0x7FC00000
+  movd xmm4, eax
+%%ok:
+  movss [rdi], xmm4
+  xor eax, eax
+  ret
+%endmacro
+
+FRED vf32dot, 1
+FRED vf32sum, 0

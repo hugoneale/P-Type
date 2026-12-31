@@ -36,8 +36,128 @@ bswap32 bswap64 popcnt`), `ld8/16/32/64`, `st8/16/32/64`, `len`, `slice`, `call`
 The safety rules are the same as the reference: every load, store and slice is bounds-checked,
 division by zero traps, `MIN / -1` is defined, the stack has a hard limit, a function may only
 call functions whose capabilities it holds, and `syscall` needs `!os`. A violation is a
-compile error (`pc: error E line N`, exit 1) or a run-time trap (`ud2`, SIGILL), never
+compile error (`pc: error E line N: words`, exit 1) or a run-time trap (`ud2`, SIGILL), never
 undefined behaviour.
+
+## Compact P-Type (Prism)
+
+`pc` reads the compact form itself: `x = a + b * c`, `s[i]`, `s.u32[i] += 1`, `f(x, y)`, `if a < b`, `while`, `if COND break`,
+`for i 0 len(s)`, `ret a + b`, and parameters with no type. A stage before pass 1 (`lowerall`, the section "compact P-Type" of
+`pc.p`) writes each such line as the core lines it stands for and leaves every other line as it is, so core programs compile to
+the bytes they always did. The rules are those of the reference front end (`compiler/pexpr.py`), and `tests/test_pc_compact.py`
+compares the two on every example and library. An error names the line of the input.
+
+## Floating point (Prism)
+
+A float is its bit pattern in an i64, as in the reference, so whole-number and float operations mix freely on one value and
+f32 values are read and written with `ld32` and `st32`. `pc` has the reference's seventeen operations (`fadd fsub fmul fdiv fsqrt
+itof ftoi feq flt fle`, `f32add f32sub f32mul f32div f32sqrt`, `ftof32 f32tof`) with the same results bit for bit: one NaN for
+every NaN, `ftoi` traps on a NaN and on a number that does not fit. Literals are `0.5`, `-104.0`, `1.5e-10`, `2.5f` and, for f32,
+`1.0f32`; `pc` turns the text into bits with whole numbers only, rounded to nearest and to even on a tie, as Python does. They
+may stand inside a compact expression. The code uses SSE2 through xmm0 and xmm1: a kernel that runs it must have switched SSE on
+and must save those registers when it changes task. `tests/test_pc_float.py`.
+
+## Bulk vector operations (Prism)
+
+All 26 of the reference: `vadd8 D A B` and its family, `vcopy`, `vfill8`, `x = vsum8 A`, `x = veq A B`, `x = vfind8 A V`, and
+the f32 ones, `vf32add vf32sub vf32mul vf32div`, `vf32scal D A x`, `vf32axpy D A x`, `vf32dot R A B`, `vf32sum R A`
+(`docs/LANGUAGE.md`, "SIMD"). The loops are the reference's own SSE2 helpers: `tools/gen_pcrt.py` writes their bytes into `pc.p`,
+`pc` puts them behind the code of a program that uses one, and a program that uses none is byte for byte what it was. A use
+compiles to a call, and a refusal (lengths that differ, half an overlap) to a trap. As with floats, a kernel must have SSE on
+and save the xmm registers. `tests/test_pc_vec.py`.
+
+`pc: error E line N: what it means`, then the line itself. The words live in `selfhost/errors.txt`; `tools/gen_pcerr.py`
+writes them into `pc.p` and into this table.
+
+<!-- errors-begin: written by tools/gen_pcerr.py -->
+| Error | Meaning |
+|---|---|
+| 2 | more than 30 words on one line |
+| 3 | a digit that does not belong in this number |
+| 4 | a name that is not a number and not a constant |
+| 5 | a capability pc does not know, or more than 63 of them |
+| 6 | too many names in one function |
+| 7 | this name already holds the other kind of value (number or buffer) |
+| 8 | a buffer name that was never set |
+| 9 | a number used where a buffer is needed |
+| 10 | a buffer used where a number is needed |
+| 11 | a word that is not a comparison (eq ne lt le gt ge ult ule ugt uge) |
+| 12 | blocks nested more than 200 deep |
+| 13 | too many break or ret jumps in one function |
+| 14 | too many calls in the program |
+| 20 | fn needs a name |
+| 21 | more than 8000 functions |
+| 22 | this name is defined twice |
+| 23 | a result can only be i64 |
+| 24 | a parameter needs a type: name:i64 or name:buf |
+| 25 | a parameter type pc does not know (it has i64 and buf) |
+| 26 | too many parameters: six registers, and a buffer takes two |
+| 27 | const needs a name and a value |
+| 28 | more than 16000 constants |
+| 29 | static needs a name and a size (mmio also an address) |
+| 30 | more than 2000 statics |
+| 31 | a static of size 0 or over 1 GiB |
+| 32 | fn inside a function: an endfn is missing above |
+| 33 | endfn with no function open |
+| 34 | endfn while a block is still open: an end is missing |
+| 35 | a function with a result must end in ret |
+| 40 | more than six registers of arguments in a call |
+| 41 | a function that does not exist |
+| 42 | wrong number of arguments for this function |
+| 43 | the function called needs a capability this function does not have |
+| 44 | syscall needs !os on this function |
+| 45 | this operation needs a capability this function does not have |
+| 46 | in needs: x = in8 PORT (or in16, in32) |
+| 47 | out needs: out8 PORT VALUE (or out16, out32) |
+| 48 | no syscall in a bare program |
+| 49 | rdtsc takes nothing: x = rdtsc |
+| 50 | this function gives no result to assign |
+| 51 | slice needs: w = slice BUF START LENGTH |
+| 52 | no static or mmio of this name |
+| 53 | a load needs: x = ld8 BUF INDEX |
+| 54 | an operation pc does not know, or with the wrong number of values |
+| 55 | an operation on one value that pc does not know |
+| 56 | an assignment pc cannot read |
+| 57 | a number assigned to a name that holds a buffer |
+| 58 | a store needs: st8 BUF INDEX VALUE |
+| 60 | end with no block open |
+| 61 | ret needs a value in a function with a result |
+| 62 | ret with a value in a function with no result |
+| 63 | if needs: if CC A B |
+| 64 | else with no if |
+| 65 | while needs: while CC A B |
+| 66 | for needs: for I FROM TO (and a step) |
+| 67 | break outside a loop |
+| 68 | continue outside a loop block |
+| 69 | assert needs: assert CC A B |
+| 70 | a statement pc does not know |
+| 80 | the source is over 16 MiB |
+| 81 | the source could not be read |
+| 82 | import is not supported: join the files before compiling |
+| 83 | a statement outside any function |
+| 84 | the file ends inside a function: an endfn is missing |
+| 85 | target needs one word: bare or user |
+| 86 | target must come before every function and static |
+| 87 | map needs one number from 3 to 9 |
+| 90 | there is no function main |
+| 91 | main takes nothing and gives an i64 |
+| 92 | a function is called but was never written |
+| 93 | the program could not be written out |
+| 94 | the program is too large for its target |
+| 95 | an interrupt function takes nothing and gives nothing |
+| 96 | an interrupt function cannot be called |
+| 97 | iframe only inside an interrupt function |
+| 98 | a hardware operation with the wrong number of words |
+| 100 | a sign the compact form does not know |
+| 101 | a line too long or too deep for the compact form |
+| 102 | an expression that needs more than 62 temporaries |
+| 103 | an expression that stops short |
+| 104 | a test with no comparison in it |
+| 105 | words left over after an expression |
+| 106 | a float literal pc cannot read, or one of over 800 digits |
+| 107 | a vector operation with the wrong number of buffers or values |
+<!-- errors-end -->
+That section of `pc.p` is itself written in the compact form.
 
 ## Bare-metal kernels (for NeOS)
 
@@ -105,9 +225,8 @@ its own copy and its own line. Anything but a single number from 3 to 9 after `m
 
 ## What it does not do yet (honest list)
 
-- No preprocessor: `use`/`import`, `struct`, `enum`, `table`, macros and the other sugar
-  still need the Python front end (`ppre.py`). Programs for `pc` are written in core P-Type.
-- No floats, narrow types, threads, function pointers, vectors, regions or dP.
+- `use`/`import`, `struct`, `enum`, `table`, macros and the sister languages still need the Python front end (`ppre.py`).
+- No narrow types, threads, function pointers, regions or dP.
 - x86-64 only (Linux programs or bare kernels). The AArch64 and RISC-V backends are still Python.
 - Variables live in registers and loops are tight (see `docs/OPTIMISATION.md`), short functions are
   compiled in place, but nothing is vectorised (fib(38): 0.20 s, C 0.07 s).

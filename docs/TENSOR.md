@@ -92,6 +92,12 @@ library: the same 24 tokens, and scores within 3 parts in 100,000.
 A model of 104 million weights takes 38 ms a token here on one core and 31 ms in PyTorch on one thread. Weights are held as
 32-bit floats, so a model needs 4 bytes a weight, and its file as well while it is being read.
 
+`ml_small`, called after `ml_config`, keeps the weights in 8 bits: each row of a table has one scale and its numbers are bytes. The
+file is read straight into them, so the 32-bit form never exists. The same model then takes 105 MB in place of 416 MB, and
+66 ms a token in place of 39, because the bytes are turned back into floats on the way. The scores are those PyTorch gives when its weights are
+rounded in the same way, within 3 parts in 100,000. What the rounding itself does to a trained model's text has not been measured:
+on the small random models it moved scores of up to 9 by as much as 1.2.
+
 It refuses what it would get wrong: other kinds of model, and Llama 3.1's way of stretching places (`rope_type` other than
 `default`). Llama 3.0 and Qwen2 and 2.5 are the kinds it is meant for. No trained published model has been run yet.
 
@@ -102,4 +108,4 @@ It refuses what it would get wrong: other kinds of model, and Llama 3.1's way of
   left is the wider vectors PyTorch uses (NeOS allows SSE2 only), working in blocks that fit the cache, and more cores.
 - **Where it runs.** The reference toolchain (VM and x86-64), and `pc` since it has floating point. Inside NeOS it
   must be a ring 3 program: NeOS keeps the float registers for those and not for the kernel. Not yet run there.
-- **Not there yet:** convolution, 8-bit numbers, graphics cards.
+- **Not there yet:** convolution, 4-bit weights, graphics cards.

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """lib/ml.p (a whole Llama or Qwen2 model, one token at a time) against the `transformers` library.
 --record (needs torch and transformers) makes four small models with random weights, saves their config.json and weights in tests/data, and
-writes text with the library's own generate(). Then: the same tokens, the same scores, a second text, refusals."""
+writes text with the library's own generate(). Then: the same tokens, the same scores, a second text, refusals. And with weights in 8 bits:
+the scores PyTorch gives when its weights are rounded in the same way."""
 import os, sys, json, struct, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, 'compiler'))
@@ -31,7 +32,13 @@ if '--record' in sys.argv:
         assert not left.unexpected_keys and set(left.missing_keys) <= {'lm_head.weight'}, left
         net.tie_weights()
         out = net.generate(torch.tensor([PROMPT]), max_new_tokens=STEPS, do_sample=False)[0].tolist()
-        exp[name] = dict(ids=out, scores=net(torch.tensor([out])).logits[0].detach().tolist())
+        full = net(torch.tensor([out])).logits[0].detach()
+        with torch.no_grad():
+            for k, p in net.named_parameters():
+                if p.dim() == 2:
+                    sc = (p.abs().amax(1, keepdim=True).double() / 127).float(); q = torch.floor(p.double() / sc.double() + 0.5).clamp(max=127); p.copy_((q * sc.double()).float())
+        exp[name + '_8bit'] = net(torch.tensor([out])).logits[0].detach().tolist()
+        exp[name] = dict(ids=out, scores=full.tolist())
     json.dump(exp, open(EXPECT, 'w'), separators=(',', ':'))
 exp = json.load(open(EXPECT))
 
@@ -49,9 +56,10 @@ def ok(c, *what):
     checks += 1
     if not c: bad += 1; print('MISMATCH', *what)
 rd = lambda f: bytearray(open(os.path.join(DATA, f), 'rb').read())
-def ready(name, ctx=64, size=1 << 19):
+def ready(name, ctx=64, size=1 << 19, small=False):
     m, s = bytearray(size), bytearray(8 * 64); call('tn_init', m, 64)
     r = call('ml_config', s, rd(f'ml_{name}.json'), ctx); ok(r == 0, name, 'ml_config', r)
+    if small: call('ml_small', s)
     n = call('ml_weights', m, s, rd(f'ml_{name}.safetensors')); ok(n > 0, name, 'ml_weights', n)
     r = call('ml_ready', m, s); ok(r == 0, name, 'ml_ready', r); return m, s
 def scores(m, s): v, at = struct.unpack_from('<Q', s, 0)[0], struct.unpack_from('<Q', s, 23 * 8)[0]; return struct.unpack_from(f'<{v}f', m, at * 4)
@@ -68,7 +76,12 @@ for name in MODELS:
     ok(err < 1e-5 * max(big, 1) * 3, name, 'scores', err, big)
     call('ml_again', s); again, _ = write(m, s, PROMPT, len(want['ids'])); ok(again == ids, name, 'a second text after ml_again')
     if ids == want['ids']: print(f"{name}: the {STEPS} tokens transformers {exp['version']} writes; largest difference in a score {err:.1e} of {big:.0f}")
+for name in MODELS:
+    m, s = ready(name, small=True); want = exp[name + '_8bit']; ids = exp[name]['ids']; sc = write(m, s, ids, len(ids))[1]
+    err = max(abs(a - b) for x, y in zip(sc, want) for a, b in zip(x, y)); off = max(abs(a - b) for x, y in zip(exp[name]['scores'], want) for a, b in zip(x, y))
+    ok(err < 2e-4, name, '8-bit scores', err); print(f'{name} in 8 bits: scores within {err:.1e} of PyTorch with the same rounded weights (rounding itself moves them by up to {off:.2f})')
 if native:
+    m, s = ready('qwen2', small=True); a = write(m, s, PROMPT, 5)[1]; m, s = ready('qwen2', small=True); ok(a == write(m, s, PROMPT, 5, vm=True)[1], 'VM and native differ in 8 bits')
     m, s = ready('qwen2'); a = write(m, s, PROMPT, 5)[1]; m, s = ready('qwen2'); ok(a == write(m, s, PROMPT, 5, vm=True)[1], 'VM and native differ')
 m, s = ready('llama', ctx=3); write(m, s, PROMPT, 3); ok(call('ml_feed', m, s, 1) == -28, 'a full memory is refused'); call('ml_again', s); ok(call('ml_feed', m, s, 60) == -22, 'no such token')
 m, s = bytearray(1 << 19), bytearray(512); call('tn_init', m, 64); call('ml_config', s, rd('ml_llama.json'), 8); ok(call('ml_ready', m, s) == -2, 'missing weights are noticed')

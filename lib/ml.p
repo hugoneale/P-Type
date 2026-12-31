@@ -3,6 +3,7 @@
 ; with the keys and values of earlier tokens kept.
 ;
 ;   r = ml_config(s, f, ctx)      ; f is config.json, ctx the most tokens to remember. 0, or -22 when it is not such a model
+;   ml_small(s)                   ; after ml_config, if wanted: weights in 8 bits, about a quarter of the memory
 ;   r = ml_weights(m, s, f)       ; one safetensors file; call it for each. m is an arena from tn_init. How many tensors it took
 ;   r = ml_ready(m, s)            ; 0, or -2 when a weight is missing, -22 when one has the wrong size
 ;   r = ml_feed(m, s, id)         ; one token goes in. 0, or -28 when ctx tokens are in, -22 when there is no such token
@@ -11,9 +12,11 @@
 ;
 ; s in 64-bit words: 0 vocabulary, 1 width, 2 width of the inner layer, 3 layers, 4 heads, 5 key and value heads, 6 width of a head,
 ; 7 eps, 8 theta, 9 head shared with the embedding, 10 ctx, 11 tokens in, 12 embedding, 13 last norm, 14 head;
+; 15 weights in 8 bits (1), 25 the work area for them;
 ; 16-24 places in the arena: the token's row, a copy, queries, answers, two for the inner layer, attention, scores, angles;
 ; from 32 on 16 words a layer: 12 weights in the order of ml_kind, then the place of its keys and of its values.
 const ML_NONE 0xFFFFFFFF
+const ML_Q8 100
 const ML_K_VOCAB 0x3420e95b03320a25
 const ML_K_DIM 0x64b2b6b6084e5fae
 const ML_K_FFN 0xff1ed3b97bf9175b
@@ -193,6 +196,7 @@ fn ml_config s:buf64 f:buf ctx -> i64
     end
   end
   s[10] = ctx
+  s[15] = 0
   s[11] = 0
   c = s[3] * 16 + 32
   if c > n
@@ -281,6 +285,258 @@ fn ml_place s:buf64 f:buf i -> i64
   ret -1
 endfn
 
+; ----- weights in 8 bits -----
+; Each row of a table has one scale, its largest number / 127, and its numbers are kept as round(number / scale) + 128 in a byte.
+; Four stand in a 32-bit word: byte b of word i is column b * n + i, with n = columns / 4, so that one byte of every word is a run
+; of columns. A row is turned back into f32 a run at a time: the words from byte b on, and 255, or the bits of 2^23, is the f32
+; 2^23 + byte, and minus (2^23 + 128) it is the number. For the tensor functions such a table is a plain row of words (operation
+; ML_Q8) with rows and columns in words 8 and 9 and the work area in word 10.
+; Work area: its count n, then n words each for the result, 255, 2^23 and 2^23 + 128.
+
+fn ml_small s:buf64
+  s[15] = 1
+endfn
+
+fn mq_area m:buf s:buf64 -> i64
+  z = s[25]
+  if z != ML_NONE
+    ret z
+  end
+  n = s[1]
+  c = s[2]
+  if c > n
+    n = c
+  end
+  c = s[4] * s[6]
+  if c > n
+    n = c
+  end
+  n = n >> 2
+  c = n * 4 + 1
+  z = tn_alloc(m, c)
+  s[25] = z
+  st32 m z n
+  a = z + 1 + n
+  for i 0 n
+    st32 m a 255
+    b = a + n
+    st32 m b 0x4B000000
+    b += n
+    st32 m b 0x4B000080
+    a += 1
+  end
+  ret z
+endfn
+
+; number i of a table in the file, as f32; w is the table's bytes and code its kind of number
+fn mq_in w:buf i code -> i64
+  if code == 1
+    v = w.u32[i]
+    ret v
+  end
+  v = w.u16[i]
+  if code == 2
+    v = tn_h2f(v)
+  else
+    v = v << 16
+  end
+  ret v
+endfn
+
+; one row of the file (w, its kind of number in word 10 of m) into 8 bits: the scale to word k, the bytes from byte p on
+fn mq_pack m:buf w:buf k p
+  code = m.u32[10]
+  c = len(w) >> 1
+  if code == 1
+    c = c >> 1
+  end
+  big = 0
+  for i 0 c
+    v = mq_in(w, i, code) & 0x7FFFFFFF
+    if v > big
+      big = v
+    end
+  end
+  x = f32tof big
+  x = fdiv x 127.0
+  x = ftof32 x
+  st32 m k x
+  x = f32tof x
+  n = c >> 2
+  for i 0 c
+    u = 128
+    if big != 0
+      v = mq_in(w, i, code)
+      v = f32tof v
+      v = fdiv v x
+      v = fadd v 128.5
+      u = ftoi v
+      if u > 255
+        u = 255
+      end
+    end
+    q = p + (i % n) * 4 + i / n
+    st8 m q u
+  end
+endfn
+
+; the row at byte r of the file, n bytes; word 13 of m says where its scale goes and word 14 where its numbers go
+fn mq_from m:buf f:buf r n
+  w = slice f r n
+  k = m.u32[13]
+  p = m.u32[14] * 4
+  mq_pack(m, w, k, p)
+endfn
+
+; a table of the file in 8 bits, as tn_st_make makes one in f32; z is the work area
+fn mq_make m:buf f:buf r z -> i64
+  code = m.u32[10]
+  rows = m.u32[11]
+  c = m.u32[12]
+  n = rows * (c >> 2) + rows + 1
+  t = tn_node(m, ML_Q8, n, 0)
+  tn_shape(m, t, n, 0)
+  tn_put(m, t, 8, rows)
+  tn_put(m, t, 9, c)
+  tn_put(m, t, 10, z)
+  k = tn_data(m, t)
+  p = k + rows
+  r = r + f.u64[0] + 8
+  n = c * 2
+  if code == 1
+    n = c * 4
+  end
+  for i 0 rows
+    st32 m 13 k
+    st32 m 14 p
+    mq_from(m, f, r, n)
+    k += 1
+    p += c >> 2
+    r += n
+  end
+  ret t
+endfn
+
+; t = a and the words at byte c of the arena, where word 14 holds c
+fn mq_and m:buf t:buf a:buf
+  n = len(t)
+  c = m.u32[14]
+  c = c * 4
+  b = slice m c n
+  vand t a b
+endfn
+
+fn mq_or m:buf t:buf c
+  n = len(t)
+  b = slice m c n
+  vor t t b
+endfn
+
+fn mq_less m:buf t:buf c
+  n = len(t)
+  b = slice m c n
+  vf32sub t t b
+endfn
+
+; n columns as f32 to the start of the work area z: byte 0 of each word from byte p of the arena on
+fn mq_run m:buf z p n
+  n = n * 4
+  z += 1
+  z = z * 4
+  t = slice m z n
+  a = slice m p n
+  k = m.u32[(z >> 2) - 1]
+  z = (z >> 2) + k
+  st32 m 14 z
+  mq_and(m, t, a)
+  z = (z + k) * 4
+  mq_or(m, t, z)
+  z += k * 4
+  mq_less(m, t, z)
+endfn
+
+; row r of the table w, as f32, to out
+fn mq_row m:buf w r out
+  c = tn_f(m, w, 9)
+  z = tn_f(m, w, 10)
+  a = tn_data(m, w)
+  x = m.u32[a + r]
+  a = (a + tn_f(m, w, 8)) * 4 + r * c
+  n = c >> 2
+  w = z + 1
+  for b 0 4
+    mq_run(m, z, a, n)
+    mq_scal(m, out, w, n, x)
+    out += n
+    a += 1
+  end
+endfn
+
+fn mq_scal m:buf d a n x
+  d = d * 4
+  a = a * 4
+  n = n * 4
+  db = slice m d n
+  ab = slice m a n
+  vf32scal db ab x
+endfn
+
+; ml_lin for a table in 8 bits, without the bias
+fn mq_lin m:buf w out in
+  r = tn_f(m, w, 8)
+  n = tn_f(m, w, 9) >> 2
+  z = tn_f(m, w, 10)
+  k = tn_data(m, w)
+  a = (k + r) * 4
+  t = z + 1
+  for i 0 r
+    y = 0
+    h = in
+    for b 0 4
+      p = a + b
+      mq_run(m, z, p, n)
+      x = tn_dot(m, t, h, n)
+      y = f32add y x
+      h += n
+    end
+    x = m.u32[k + i]
+    y = f32mul y x
+    o = out + i
+    st32 m o y
+    a += n * 4
+  end
+endfn
+
+; 1 when the entry just read is to be kept in 8 bits: a table whose columns go by four
+fn mq_fits m:buf s:buf64 -> i64
+  a = s[15]
+  b = m.u32[12]
+  c = m.u32[13]
+  if a == 0
+    ret 0
+  end
+  if b == 0
+    ret 0
+  end
+  c = c | (b & 3)
+  if c != 0
+    ret 0
+  end
+  n = s[1]
+  a = s[2]
+  if a > n
+    n = a
+  end
+  a = s[4] * s[6]
+  if a > n
+    n = a
+  end
+  if b > n
+    ret 0
+  end
+  ret 1
+endfn
+
 fn ml_weights m:buf s:buf64 f:buf -> i64
   i = tn_js_ws(f, 8)
   c = f[i]
@@ -300,7 +556,13 @@ fn ml_weights m:buf s:buf64 f:buf -> i64
       if r < 0
         ret -22
       end
-      s[a] = tn_st_make(m, f, r)
+      c = mq_fits(m, s)
+      if c == 1
+        z = mq_area(m, s)
+        s[a] = mq_make(m, f, r, z)
+      else
+        s[a] = tn_st_make(m, f, r)
+      end
       took += 1
     end
     i = tn_js_skip(f, i)
@@ -348,6 +610,10 @@ fn ml_check m:buf t want -> i64
     ret -2
   end
   n = tn_size(m, t)
+  c = tn_f(m, t, 0)
+  if c == ML_Q8
+    n = tn_f(m, t, 8) * tn_f(m, t, 9)
+  end
   if n != want
     ret -22
   end
@@ -433,14 +699,20 @@ endfn
 
 ; row r of the output at out is row r of the weight w times the numbers at in, plus the bias b if there is one
 fn ml_lin m:buf w b out in
-  r = tn_dimr(m, w, 2)
-  c = tn_dimr(m, w, 1)
-  w = tn_data(m, w)
-  for i 0 r
-    x = tn_dot(m, w, in, c)
-    w += c
-    o = out + i
-    st32 m o x
+  k = tn_f(m, w, 0)
+  r = tn_f(m, w, 8)
+  if k == ML_Q8
+    mq_lin(m, w, out, in)
+  else
+    r = tn_dimr(m, w, 2)
+    c = tn_dimr(m, w, 1)
+    w = tn_data(m, w)
+    for i 0 r
+      x = tn_dot(m, w, in, c)
+      w += c
+      o = out + i
+      st32 m o x
+    end
   end
   if b != ML_NONE
     b = tn_data(m, b)
@@ -669,9 +941,14 @@ fn ml_feed m:buf s:buf64 id -> i64
   end
   t = s[12]
   d = s[1]
-  a = tn_data(m, t) + id * d
   x = s[16]
-  tn_vcopy(m, x, a, d)
+  c = tn_f(m, t, 0)
+  if c == ML_Q8
+    mq_row(m, t, id, x)
+  else
+    a = tn_data(m, t) + id * d
+    tn_vcopy(m, x, a, d)
+  end
   a = s[24]
   c = s[6]
   e = s[8]

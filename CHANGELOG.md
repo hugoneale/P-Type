@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`pc` is cut into 27 parts.** `selfhost/pc/*.p`, in the order of `selfhost/pc/PARTS`; `selfhost/join.sh` joins them into `pc.p`, which
+  stays in the repository because NeOS and the seed take one file. The seed is byte for byte what it was. A job on the compiler now
+  reads the few hundred lines of one part. `selfhost/bootstrap.sh new` puts a changed compiler in place once it reproduces itself.
 - **Bulk f32 operations (Prism), in the reference toolchain.** `vf32add vf32sub vf32mul vf32div` element by element, `vf32scal`,
   `vf32axpy` (D += x * A), `vf32dot` and `vf32sum`. They are checked once and run with SSE2 on x86-64 (no AVX, which NeOS does
   not switch on), NEON sums on AArch64 and scalar loops on RISC-V. The order of a sum is fixed by the language (eight running

@@ -6590,7 +6590,6 @@ fn dosys i:i64 !os
   end
 endfn
 
-; bounds check for an element access: rcx = index (from token ii), rax = ptr of buf slot sl; width shift k
 ; x = OP ...  kernel hardware value forms (all need !hw); 1 if v was one of them
 fn hwval v:i64 nt:i64 -> i64 !os
   r = 0
@@ -6957,6 +6956,7 @@ fn hwstmt v:i64 nt:i64 -> i64 !os
   ret r
 endfn
 
+; bounds check for an element access: rcx = index (from token ii), rax = ptr of buf slot sl; width shift k
 fn bounds sl:i64 ii:i64 k:i64 !os
   call opnd ii 1
   l1 = add sl 1
@@ -8053,11 +8053,6 @@ fn funop v -> i64
   ret 0
 endfn
 
-; ---------------------------------------------------------------- bulk vector operations
-; vadd8 D A B, x = vsum8 A, vf32dot R A B and the rest: one check, then a loop over whole buffers with SSE2. The loops are the
-; reference's own helpers (compiler/rt/x86_64.asm). They are put behind the code once, and only when a program uses one, so a program
-; without them compiles to the bytes it always did. A use is a call: the buffers go in as an address and a length each.
-
 ; vec-begin: written by tools/gen_pcrt.py from compiler/pcore.py and compiler/rt/x86_64.asm, do not edit
 ; what the word v is as a vector operation: 0 none, else 1 + its number | bufs << 8 | takes a value << 16 | gives one << 17
 fn vec_of v:i64 -> i64
@@ -8768,6 +8763,11 @@ fn vec_blob
   call e8 0xc3c03127110ff3e0
 endfn
 ; vec-end
+
+; ---------------------------------------------------------------- bulk vector operations
+; vadd8 D A B, x = vsum8 A, vf32dot R A B and the rest: one check, then a loop over whole buffers with SSE2. The loops are the
+; reference's own helpers (compiler/rt/x86_64.asm). They are put behind the code once, and only when a program uses one, so a program
+; without them compiles to the bytes it always did. A use is a call: the buffers go in as an address and a length each.
 
 ; the operation code (from vec_of) with its operands from token i on; i is 3 behind "x =" and 1 in a statement of its own
 fn vec_stmt code i !os

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Writes the bulk vector helpers into selfhost/pc.p: the table of operations (from pcore.VECS) and the x86-64 machine code of
+"""Writes the bulk vector helpers into selfhost/pc/veccode.p: the table of operations (from pcore.VECS) and the x86-64 machine code of
 compiler/rt/x86_64.asm as compiler/prt.py holds it. pc has no way to carry data yet, so the bytes are written as calls of e8.
 Run after tools/build_rt.py, then selfhost/bootstrap.sh.  --check only says whether pc.p is up to date."""
-import os, sys
+import os, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'compiler'))
 import prt
 from pcore import VECS, VECOPS
-PC = os.path.join(ROOT, 'selfhost', 'pc.p')
+PC = os.path.join(ROOT, 'selfhost', 'pc', 'veccode.p')
 B0, B1 = '; vec-begin: written by tools/gen_pcrt.py from compiler/pcore.py and compiler/rt/x86_64.asm, do not edit\n', '; vec-end\n'
 
 
@@ -34,5 +34,6 @@ text = open(PC).read()
 i, j = text.index(B0), text.index(B1) + len(B1)
 new = text[:i] + block() + text[j:]
 if new != text:
-    if '--check' in sys.argv: sys.exit('gen_pcrt: selfhost/pc.p is not up to date with the vector helpers')
+    if '--check' in sys.argv: sys.exit('gen_pcrt: selfhost/pc/veccode.p is not up to date with the vector helpers')
     open(PC, 'w').write(new)
+if '--check' not in sys.argv: subprocess.check_call([os.path.join(ROOT, 'selfhost', 'join.sh')])

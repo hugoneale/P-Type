@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Writes pc's error words from selfhost/errors.txt into selfhost/pc.p and selfhost/README.md.
+"""Writes pc's error words from selfhost/errors.txt into selfhost/pc/errwords.p and selfhost/README.md.
 
 pc has no strings yet, so each message is packed eight letters to a number and printed by errw.
 Run after a change to errors.txt, then selfhost/bootstrap.sh.  --check only says whether the files are up to date."""
-import os, re, sys
+import glob, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, 'selfhost', 'errors.txt')
-PC = os.path.join(ROOT, 'selfhost', 'pc.p')
+PARTS = os.path.join(ROOT, 'selfhost', 'pc')
+PC = os.path.join(PARTS, 'errwords.p')
 DOC = os.path.join(ROOT, 'selfhost', 'README.md')
 B0, B1 = '; errors-begin: written by tools/gen_pcerr.py from selfhost/errors.txt, do not edit\n', '; errors-end\n'
 D0, D1 = '<!-- errors-begin: written by tools/gen_pcerr.py -->\n', '<!-- errors-end -->\n'
@@ -56,7 +57,7 @@ def put(path, a, b, new):
 
 def main():
     errs = read()
-    used = set(int(x) for x in re.findall(r'(?:call die |die\()(\d+)', open(PC).read()))
+    used = set(int(x) for x in re.findall(r'(?:call die |die\(|call noname \w+ )(\d+)', ''.join(open(p).read() for p in glob.glob(PARTS + '/*.p'))))
     miss = sorted(used - set(n for n, _ in errs))
     if miss:
         sys.exit('gen_pcerr: pc.p raises errors with no words: %s' % miss)
@@ -66,8 +67,9 @@ def main():
             stale = 1
             if '--check' not in sys.argv:
                 open(path, 'w', encoding='utf-8').write(new)
+    if '--check' not in sys.argv: subprocess.check_call([os.path.join(ROOT, 'selfhost', 'join.sh')])
     if '--check' in sys.argv and stale:
-        sys.exit('gen_pcerr: selfhost/pc.p or selfhost/README.md is not up to date with errors.txt')
+        sys.exit('gen_pcerr: selfhost/pc/errwords.p or selfhost/README.md is not up to date with errors.txt')
 
 
 main()

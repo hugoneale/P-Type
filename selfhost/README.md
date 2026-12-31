@@ -1,18 +1,20 @@
 # pc: the P-Type compiler, written in P-Type
 
-`pc.p` is a complete compiler for core P-Type, written in core P-Type. It reads a program on
+`pc.p` is a complete compiler for P-Type, written in P-Type. Its source is the parts in `pc/`, joined in the order of
+`pc/PARTS` by `join.sh`; `pc.p` is that joined file. It reads a program on
 standard input and writes a ready-to-run x86-64 Linux ELF executable on standard output.
 It has no runtime, no libc and no linker: the output is one file of machine code that talks
 to the kernel with `syscall` and nothing else.
 
 ```sh
 bootstrap/pc-x86_64 < hello.p > hello && chmod +x hello && ./hello
-selfhost/bootstrap.sh      # rebuild the compiler from its own source and check the fixpoint
+selfhost/bootstrap.sh      # join the parts, rebuild the compiler from them and check the fixpoint
+selfhost/bootstrap.sh new  # the same after a change: the new compiler becomes the seed
 ```
 
 ## Trust chain
 
-1. `bootstrap/pc-x86_64` (91 KB) is the seed. It is `pc.p` compiled by itself.
+1. `bootstrap/pc-x86_64` (161 KB) is the seed. It is `pc.p` compiled by itself.
 2. `pc-x86_64 < pc.p` gives back the same bytes, so the seed and the source agree
    (stage1 == stage2 == stage3).
 3. The seed is not an unexplained blob: the Python reference toolchain can run `pc.p` itself

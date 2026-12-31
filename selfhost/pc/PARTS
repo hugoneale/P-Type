@@ -1,0 +1,28 @@
+# The parts of pc in the order they are joined into selfhost/pc.p. A name, then what the part holds.
+layout.p          the words of the language as numbers, the cells, the tables
+lower_text.p      compact form: reading a line, writing the lowered one, temporaries
+lower_tokens.p    compact form: cutting an expression into tokens
+lower_expr.p      compact form: expressions
+lower_lines.p     compact form: statements, and `lowerall`, which runs over the source
+errors.p          cells, printing numbers and packed letters
+errwords.p        the words of every error; written by tools/gen_pcerr.py
+report.p          `die`: the message and the line it is about
+tokens.p          the words of a core line
+names.p           constants, functions, statics, capabilities and local names: looking them up
+emit.p            writing machine code: moves, jumps, slots, constants
+blocks.p          if, else, loop, while, for, and the jumps out of them
+decls.p           pass 1: signatures, constants, statics
+functions.p       pass 2: the start of a function
+scan.p            first look over a function: which names it uses, how often, from where to where
+tailcall.p        a last call of the function itself becomes a jump
+scanlines.p       first look, line by line
+registers.p       which name gets which register
+calls.p           the end of a function, calls, functions compiled in place
+hardware.p        rights, ports, system calls, atomics, control registers
+access.p          the check and the address of an element of a buffer
+arith.p           whole-number operations
+float.p           float literals and operations
+veccode.p         the bulk operations as machine code; written by tools/gen_pcrt.py
+vecuse.p          a use of a bulk operation
+statements.p      one line of a function: assignment, store, control
+driver.p          reading, the two passes, the headers of the file, writing

@@ -68,9 +68,10 @@ Measured by `tests/test_tn.py` against PyTorch 2.16 on this processor, single pr
 
 ## What it is not yet
 
-- **Speed.** A 256 x 256 matrix multiply takes 41 ms here; PyTorch takes 0.4 ms on one thread. Each multiply is one
-  scalar instruction with its own bounds check. Vector operations on floats in the language are what closes most of that.
-- **Where it runs.** The reference toolchain (VM and x86-64). `pc`, which builds NeOS, has no floating point yet, and
-  NeOS does not keep floating-point state for its programs yet. Both are needed before this runs inside NeOS.
+- **Speed.** A 256 x 256 matrix multiply takes 4.3 ms here and a 512 x 512 one 30 ms; PyTorch on one thread takes
+  0.6 ms and 1.8 ms. It was 41 ms before the language had vector operations on floats (`vf32axpy`, `vf32dot`). What is
+  left is the wider vectors PyTorch uses (NeOS allows SSE2 only), working in blocks that fit the cache, and more cores.
+- **Where it runs.** The reference toolchain (VM and x86-64), and `pc` since it has floating point. Inside NeOS it
+  must be a ring 3 program: NeOS keeps the float registers for those and not for the kernel. Not yet run there.
 - **Not there yet:** convolution, batches of sequences, 8-bit numbers, a tokenizer,
   graphics cards.

@@ -494,7 +494,66 @@ fn tn_uniform m:buf t:i64 lo:i64 hi:i64
   st32 m 7 r
 endfn
 
+; ----- whole runs of numbers at once, with the processor's vector instructions -----
+; d, a and b are words in the arena and n a count of numbers.
+
+; d[i] = d[i] + x * a[i]
+fn tn_axpy m:buf d:i64 a:i64 n:i64 x:i64
+  d = shl d 2
+  a = shl a 2
+  n = shl n 2
+  db = slice m d n
+  ab = slice m a n
+  vf32axpy db ab x
+endfn
+
+; the sum of a[i] * b[i]; header word 15 takes the result on its way out
+fn tn_dotb m:buf ab:buf b:i64 -> i64
+  n = len ab
+  b = shl b 2
+  bb = slice m b n
+  rb = slice m 60 4
+  vf32dot rb ab bb
+  r = ld32 m 15
+  ret r
+endfn
+
+fn tn_dot m:buf a:i64 b:i64 n:i64 -> i64
+  a = shl a 2
+  n = shl n 2
+  ab = slice m a n
+  r = call tn_dotb m ab b
+  ret r
+endfn
+
 ; ----- operations -----
+
+; d[i] = d[i] op b[i] for add, subtract and multiply, a whole run at once
+fn tn_vop m:buf op:i64 d:i64 b:i64 n:i64
+  d = shl d 2
+  b = shl b 2
+  n = shl n 2
+  db = slice m d n
+  bb = slice m b n
+  if eq op TN_ADD
+    vf32add db db bb
+  end
+  if eq op TN_SUB
+    vf32sub db db bb
+  end
+  if eq op TN_MUL
+    vf32mul db db bb
+  end
+endfn
+
+fn tn_vcopy m:buf d:i64 a:i64 n:i64
+  d = shl d 2
+  a = shl a 2
+  n = shl n 2
+  db = slice m d n
+  ab = slice m a n
+  vcopy db ab
+endfn
 
 ; b may have a's shape, or the shape of a's last dimensions (a row added to every row), or one element
 fn tn_bin m:buf op:i64 a:i64 b:i64 -> i64
@@ -522,6 +581,11 @@ fn tn_bin m:buf op:i64 a:i64 b:i64 -> i64
   pa = call tn_f m a 6
   pb = call tn_f m b 6
   po = call tn_f m t 6
+  if eq sa sb
+    call tn_vcopy m po pa sa
+    call tn_vop m op po pb sa
+    ret t
+  end
   j = 0
   for i 0 sa
     k = add pa i
@@ -806,20 +870,12 @@ fn tn_matmul m:buf a:i64 b:i64 -> i64
   for i 0 r
     orow = mul i c
     orow = add orow po
-    oend = add orow c
     for q 0 kk
       x = ld32 m pa
       pa = add pa 1
       bi = mul q c
       bi = add bi pb
-      for o orow oend
-        y = ld32 m bi
-        bi = add bi 1
-        y = f32mul x y
-        v = ld32 m o
-        v = f32add v y
-        st32 m o v
-      end
+      call tn_axpy m orow bi c x
     end
   end
   ret t
@@ -839,21 +895,13 @@ fn tn_matmul_back m:buf t:i64
   for i 0 r
     grow = mul i c
     grow = add grow g
-    gend = add grow c
     for q 0 kk
       a = mul i kk
       a = add a q
       b = mul q c
       if ne ga 0
         bi = add b pb
-        acc = 0
-        for o grow gend
-          gv = ld32 m o
-          y = ld32 m bi
-          bi = add bi 1
-          y = f32mul gv y
-          acc = f32add acc y
-        end
+        acc = call tn_dot m grow bi c
         o2 = add ga a
         v = ld32 m o2
         v = f32add v acc
@@ -863,14 +911,7 @@ fn tn_matmul_back m:buf t:i64
         o2 = add pa a
         x = ld32 m o2
         bi = add b gb
-        for o grow gend
-          gv = ld32 m o
-          gv = f32mul gv x
-          v = ld32 m bi
-          v = f32add v gv
-          st32 m bi v
-          bi = add bi 1
-        end
+        call tn_axpy m bi grow c x
       end
     end
   end
@@ -1508,15 +1549,8 @@ fn tn_sgd m:buf lr:i64
       if ne g 0
         s = call tn_f m t 1
         d = call tn_f m t 6
-        for i 0 s
-          k = add g i
-          gv = ld32 m k
-          gv = f32mul gv lr
-          k = add d i
-          v = ld32 m k
-          v = f32sub v gv
-          st32 m k v
-        end
+        k = xor lr 0x80000000
+        call tn_axpy m d g s k
       end
     end
   end

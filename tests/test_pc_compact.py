@@ -119,6 +119,11 @@ with tempfile.TemporaryDirectory() as d:
     rc, _, err = pc("fn main -> i64 !os\n  x = 1 @ 2\n  ret x + 1\nendfn\n")
     check(rc == 1 and err.startswith('pc: error 100 line 3') or err.startswith('pc: error'), 'a sign the compact form does not know is an error', err)
 
+    scoped = "fn g a:i64 -> i64\n  if gt a 0\n    t = 5\n  end\n  ret a\nendfn\nfn main -> i64\n  a = 1\n  if a > 0\n    for i 0 3\n      q = 1\n    end\n  end\n  b = g(a)\n  a = a + %s\n  ret a\nendfn\n"
+    rc, _, err = pc(scoped % 'q')
+    check(rc == 1 and err.startswith('pc: error 108 line 15: this name was set inside a block that has ended'), 'a name that ended with its block is explained', err)
+    rc, _, err = pc(scoped % 't')
+    check(rc == 1 and err.startswith('pc: error 4 line 15: '), 'a name of a function compiled in place is not mistaken for one', err)
     rc, _, err = pc("fn f a:i64\nendfn\n")
     check(rc == 1 and err == 'pc: error 90: there is no function main', 'an error about the whole program names no line', err)
     g = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'gen_pcerr.py'), '--check'], capture_output=True, text=True)

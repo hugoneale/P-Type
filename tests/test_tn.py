@@ -237,6 +237,58 @@ for name, want in (('ids', -22), ('nothing', -2), ('__metadata__', -22), ('model
     if load(name, vm=native is None) != want: bad += 1; print('MISMATCH weight file', name, load(name, vm=native is None))
 print(f"weight file: {len(expect['weights'])} tensors read as the safetensors library wrote them (32-bit and 16-bit floats)")
 
+# 3e. PyTorch's own transformer layer (torch.nn.TransformerEncoderLayer: 2 heads, norm first, GELU, a causal mask):
+#     its weights are saved by safetensors, read back by name with tn_st_load, and the layer is rebuilt from the operations here
+LFILE = os.path.join(HERE, 'data', 'tn_layer.safetensors'); LT, LD, LH = 5, 8, 2
+lx = rnd((LT, LD), -1, 1, 60)
+if RECORD:
+    torch.manual_seed(5)
+    layer = torch.nn.TransformerEncoderLayer(LD, LH, dim_feedforward=16, dropout=0.0, activation='gelu', norm_first=True).eval()
+    save_file(layer.state_dict(), LFILE)
+    cm = torch.triu(torch.full((LT, LT), float('-inf')), diagonal=1)
+    expect['layer'] = layer(torch.tensor(lx).reshape(LT, LD), src_mask=cm).detach().flatten().tolist()
+lfile = bytearray(open(LFILE, 'rb').read())
+def layer_run(vm):
+    A = Arena(size=1 << 18, nodes=160, vm=vm)
+    def W(name):
+        t = run_vm(mod, 'tn_st_load', [Buf(A.m), Buf(bytearray(lfile)), Buf(bytearray(name.encode()))], fuel=10**9) if vm else native.call('tn_st_load', [A.m, bytearray(lfile), bytearray(name.encode())])
+        assert t < 1 << 63, name
+        return t
+    lin = lambda h, w, b: A('tn_add', A('tn_matmul', h, A('tn_t', W(w))), W(b))            # PyTorch keeps a weight as (out x in)
+    x = A.tensor(lx, (LT, LD))
+    h = A('tn_add', A('tn_mul', A('tn_norm', x), W('norm1.weight')), W('norm1.bias'))
+    qkv = lin(h, 'self_attn.in_proj_weight', 'self_attn.in_proj_bias'); dh = LD // LH
+    scale = A.tensor([dh ** -0.5], (1,)); mask = A.tensor([0.0 if j <= i else -1e9 for i in range(LT) for j in range(LT)], (LT, LT))
+    heads = None
+    for hd in range(LH):
+        q, k, v = (A('tn_cols', qkv, part * LD + hd * dh, dh) for part in range(3))
+        att = A('tn_softmax', A('tn_add', A('tn_mul', A('tn_matmul', q, A('tn_t', k)), scale), mask))
+        o = A('tn_matmul', att, v); heads = o if heads is None else A('tn_catc', heads, o)
+    x = A('tn_add', x, lin(heads, 'self_attn.out_proj.weight', 'self_attn.out_proj.bias'))
+    h = A('tn_add', A('tn_mul', A('tn_norm', x), W('norm2.weight')), W('norm2.bias'))
+    x = A('tn_add', x, lin(A('tn_gelu', lin(h, 'linear1.weight', 'linear1.bias')), 'linear2.weight', 'linear2.bias'))
+    return A.read(x)
+got = layer_run(native is None)
+check("PyTorch's transformer layer rebuilt from its weight file", got, expect['layer'], rtol=1e-4, atol=5e-6)
+print(f"PyTorch's own transformer layer, weights read from its file: the output agrees ({LT} tokens, {LH} heads)")
+if native:
+    checks += 1
+    if layer_run(True) != got: bad += 1; print('VM and native differ: transformer layer')
+# columns cut and joined: gradients
+def colcat(vm):
+    A = Arena(vm=vm); va, vb, vw = rnd((3, 5), -2, 2, 70), rnd((3, 2), -2, 2, 71), rnd((12,), -1, 1, 72)
+    a = A.tensor(va, (3, 5)); b = A.tensor(vb, (3, 2)); A('tn_param', a); A('tn_param', b)
+    o = A('tn_catc', A('tn_cols', a, 1, 2), A('tn_cols', A('tn_catc', b, a), 1, 2))
+    l = A('tn_sum', A('tn_mul', o, A.tensor(vw, (3, 4)))); A('tn_backward', l)
+    return [A.read(o), A.read(a, True), A.read(b, True)], (va, vb, vw)
+got, (va, vb, vw) = colcat(native is None)
+def torch_colcat():
+    a = torch.tensor(va).reshape(3, 5).requires_grad_(); b = torch.tensor(vb).reshape(3, 2).requires_grad_()
+    o = torch.cat((a[:, 1:3], torch.cat((b, a), dim=1)[:, 1:3]), dim=1); (o * torch.tensor(vw).reshape(3, 4)).sum().backward()
+    return [o.detach().flatten().tolist(), a.grad.flatten().tolist(), b.grad.flatten().tolist()]
+want = wanted('colcat', torch_colcat)
+for nm, g, w in zip(('value', 'grad a', 'grad b'), got, want): check('columns ' + nm, g, w)
+
 # 4. a network trained for 200 steps: the same start, the same data, the same learning rate as PyTorch
 N, H, STEPS, LR = 90, 16, 200, 0.5
 r = random.Random(7); xs, ys = [], []

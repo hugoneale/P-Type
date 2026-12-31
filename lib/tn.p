@@ -32,6 +32,8 @@ const TN_SOFTMAX 14
 const TN_EMBED 15
 const TN_NORM 16
 const TN_GELU 17
+const TN_COLS 18
+const TN_CATC 19
 
 ; ----- numbers: exp, log and tanh in f64, as the language has only + - * / and square root -----
 
@@ -1284,6 +1286,135 @@ fn tn_norm_back m:buf t:i64
   end
 endfn
 
+; n columns of a starting at column c0, as a[:, c0:c0+n]
+fn tn_cols m:buf a:i64 c0:i64 n:i64 -> i64
+  k = call tn_ndim m a
+  assert eq k 2
+  r = call tn_f m a 2
+  c = call tn_f m a 3
+  assert ugt n 0
+  k = add c0 n
+  assert ule k c
+  req = call tn_f m a 11
+  k = mul r n
+  t = call tn_node m TN_COLS k req
+  call tn_shape m t r n
+  call tn_put m t 8 a
+  call tn_put m t 10 c0
+  pa = call tn_f m a 6
+  po = call tn_f m t 6
+  for i 0 r
+    q = mul i c
+    q = add q c0
+    q = add q pa
+    for j 0 n
+      x = ld32 m q
+      q = add q 1
+      st32 m po x
+      po = add po 1
+    end
+  end
+  ret t
+endfn
+
+fn tn_cols_back m:buf t:i64
+  a = call tn_f m t 8
+  ga = call tn_f m a 7
+  if ne ga 0
+    r = call tn_f m t 2
+    n = call tn_f m t 3
+    c = call tn_f m a 3
+    c0 = call tn_f m t 10
+    g = call tn_f m t 7
+    for i 0 r
+      q = mul i c
+      q = add q c0
+      q = add q ga
+      for j 0 n
+        gv = ld32 m g
+        g = add g 1
+        v = ld32 m q
+        v = f32add v gv
+        st32 m q v
+        q = add q 1
+      end
+    end
+  end
+endfn
+
+; a and b side by side, as torch.cat((a, b), dim=1)
+fn tn_catc m:buf a:i64 b:i64 -> i64
+  k = call tn_ndim m a
+  assert eq k 2
+  k = call tn_ndim m b
+  assert eq k 2
+  r = call tn_f m a 2
+  k = call tn_f m b 2
+  assert eq r k
+  ca = call tn_f m a 3
+  cb = call tn_f m b 3
+  req = call tn_f m a 11
+  k = call tn_f m b 11
+  req = or req k
+  c = add ca cb
+  k = mul r c
+  t = call tn_node m TN_CATC k req
+  call tn_shape m t r c
+  call tn_put m t 8 a
+  call tn_put m t 9 b
+  pa = call tn_f m a 6
+  pb = call tn_f m b 6
+  po = call tn_f m t 6
+  for i 0 r
+    for j 0 ca
+      x = ld32 m pa
+      pa = add pa 1
+      st32 m po x
+      po = add po 1
+    end
+    for j 0 cb
+      x = ld32 m pb
+      pb = add pb 1
+      st32 m po x
+      po = add po 1
+    end
+  end
+  ret t
+endfn
+
+fn tn_catc_back m:buf t:i64
+  a = call tn_f m t 8
+  b = call tn_f m t 9
+  r = call tn_f m a 2
+  ca = call tn_f m a 3
+  cb = call tn_f m b 3
+  ga = call tn_f m a 7
+  gb = call tn_f m b 7
+  g = call tn_f m t 7
+  for i 0 r
+    for j 0 ca
+      if ne ga 0
+        gv = ld32 m g
+        v = ld32 m ga
+        v = f32add v gv
+        st32 m ga v
+        ga = add ga 1
+      end
+      g = add g 1
+    end
+    for j 0 cb
+      if ne gb 0
+        gv = ld32 m g
+        v = ld32 m gb
+        v = f32add v gv
+        st32 m gb v
+        gb = add gb 1
+      end
+      g = add g 1
+    end
+  end
+endfn
+
 ; ----- gradients and learning -----
 
 ; like loss.backward(): fills the gradient of everything the loss was made from. The loss has one element.
@@ -1315,6 +1446,12 @@ fn tn_backward m:buf loss:i64
         end
         if eq op TN_NORM
           call tn_norm_back m i
+        end
+        if eq op TN_COLS
+          call tn_cols_back m i
+        end
+        if eq op TN_CATC
+          call tn_catc_back m i
         end
         if eq op TN_SUM
           call tn_red_back m i

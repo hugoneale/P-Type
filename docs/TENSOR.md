@@ -36,6 +36,7 @@ step throw the step's working tensors away and keep the weights.
 | `a + b`, `a - b`, `a * b` | `tn_add`, `tn_sub`, `tn_mul` | b may be a's shape, the shape of a's last dimensions, or one element |
 | `a @ b` | `tn_matmul` | two dimensions |
 | `a.t()` | `tn_t` | |
+| `a[:, c0:c0+n]`, `torch.cat((a, b), dim=1)` | `tn_cols m a c0 n`, `tn_catc m a b` | columns cut out and joined, for the heads of attention |
 | `relu tanh sigmoid exp log gelu` | `tn_relu tn_tanh tn_sigmoid tn_exp tn_log tn_gelu` | |
 | `F.layer_norm(a, (c,))` | `tn_norm m a` | over the last dimension; the weight and bias are a `tn_mul` and a `tn_add` |
 | `a.sum()`, `a.mean()` | `tn_sum`, `tn_mean` | over every element |
@@ -59,6 +60,7 @@ Measured by `tests/test_tn.py` against PyTorch 2.16 on this processor, single pr
   within half a percent. The same holds for 100 steps of Adam.
 - One transformer block (embedding, attention with a mask, normalisation, a GELU network, cross entropy) gives the same
   loss, output and all 13 gradients as PyTorch.
+- PyTorch's own `TransformerEncoderLayer` (2 heads, GELU, a causal mask), rebuilt here from its saved weights, gives the same output.
 - A weight file written by the real safetensors library is read back bit for bit, 16-bit floats included.
 - `exp`, `log`, `tanh` and `erf` are written in P-Type, as the language has only `+ - * /` and the square root. In double
   precision they are within one unit in the last place of the C library for `exp` and `log`.
@@ -70,5 +72,5 @@ Measured by `tests/test_tn.py` against PyTorch 2.16 on this processor, single pr
   scalar instruction with its own bounds check. Vector operations on floats in the language are what closes most of that.
 - **Where it runs.** The reference toolchain (VM and x86-64). `pc`, which builds NeOS, has no floating point yet, and
   NeOS does not keep floating-point state for its programs yet. Both are needed before this runs inside NeOS.
-- **Not there yet:** convolution, attention over batches and several heads, 8-bit numbers, a tokenizer,
+- **Not there yet:** convolution, batches of sequences, 8-bit numbers, a tokenizer,
   graphics cards.

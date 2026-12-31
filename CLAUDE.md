@@ -16,6 +16,7 @@ There are two compilers, and a change to the language usually has to be made in 
 |---|---|---|
 | Parser, IR, verifier, VM | `pcore.py` (65 KB) | `tests/test_core.py`, `tests/test_p7.py` |
 | "P with batteries" and compact P-Type to core P-Type | `ppre.py`, `pexpr.py` | `tests/test_compact.py`, `tests/test_docs.py` |
+| Core P-Type to the compact form (`p raise`), and the proof that the image stays the same | `praise.py`, `tools/raise_check.py` | `tests/test_raise.py` |
 | Optimiser | `popt.py`, `plearn.py`, `ptune.py` (`docs/OPTIMISATION.md`) | `tests/test_opt.py` |
 | x86-64, AArch64, RISC-V back ends | `px86.py` (54 KB), `pa64.py`, `pa64bare.py`, `prv64.py` | `tests/test_core.py`, `tests/test_float.py`, `tests/test_a64.py` |
 | `pc`'s dialect for AArch64 | `pca64.py` (65 KB) | `tests/test_pca64.py` |

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`p raise`: core P-Type to the compact form.** A value made on one line and used once on the next moves into that line, `x = add x e`
+  becomes `x += e`, an exit on one line, a loop that opens with an exit a `while`. The order of every load, call and store stays. `pc.p`
+  raised is 13 % shorter (6,104 to 5,336 lines), and the compiler built from it writes the seed byte for byte. `tools/raise_check.py`
+  raises a whole program and compares the image function by function, putting back any function whose machine code would differ.
+  `compiler/praise.py`, `tests/test_raise.py`. Nothing in the repository is rewritten by it yet.
+
 - **The charts show the faster `pc`.** All nine languages were measured again with the compiler of 31 December. The benchmarks now take
   the middle time of the rounds instead of the best, so one lucky round on a shared machine no longer moves a bar.
 

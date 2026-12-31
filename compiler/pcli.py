@@ -309,6 +309,13 @@ def main(argv):
         if o: open(o, 'w').write(str(text))
         else: sys.stdout.write(str(text))
         return 0
+    if cmd == 'raise':    # p raise FILE [-o OUT] : core P-Type to the compact form (compiler/praise.py); tools/raise_check.py proves it
+        import praise
+        t = praise.raise_text(open(rest[0]).read())
+        o = rest[rest.index('-o') + 1] if '-o' in rest else None
+        if o: open(o, 'w').write(t)
+        else: sys.stdout.write(t)
+        return 0
     if cmd == 'fmt':
         t = fmt(open(rest[0]).read())
         if flag('-w'): open(rest[0], 'w').write(t)

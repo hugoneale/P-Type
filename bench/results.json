@@ -1,12 +1,12 @@
 {
  "meta": {
-  "date": "2026-12-29",
-  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "date": "2026-12-31",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.60GHz",
   "cores": 4,
   "kernel": "6.18.44-fc-v5796",
   "rounds": 15,
   "python_rounds": 2,
-  "commit": "5fcf88d",
+  "commit": "1841dd0",
   "checksums": {
    "hash": "11893218429051399109",
    "fib": "39088169",
@@ -30,31 +30,37 @@
  "results": {
   "C": {
    "hash": {
-    "ms": 293.2,
-    "mb": 65.59
+    "ms": 327.4,
+    "best": 326.0,
+    "mb": 65.53
    },
    "fib": {
-    "ms": 53.2,
-    "mb": 1.7
+    "ms": 73.2,
+    "best": 72.9,
+    "mb": 1.64
    },
    "sieve": {
-    "ms": 269.4,
-    "mb": 49.34
+    "ms": 476.9,
+    "best": 394.2,
+    "mb": 49.27
    },
    "sha": {
-    "ms": 111.5,
-    "mb": 33.59
+    "ms": 141.2,
+    "best": 139.5,
+    "mb": 33.53
    },
    "qsort": {
-    "ms": 149.3,
-    "mb": 16.85
+    "ms": 173.5,
+    "best": 172.0,
+    "mb": 16.79
    },
    "matmul": {
-    "ms": 45.6,
-    "mb": 4.96
+    "ms": 56.9,
+    "best": 55.3,
+    "mb": 4.91
    },
-   "startup_ms": 0.93,
-   "idle_mb": 1.28,
+   "startup_ms": 1.1,
+   "idle_mb": 1.22,
    "oob_near": "exit 0, printed READ 0",
    "oob_far": "SIGSEGV",
    "recursion": "SIGSEGV",
@@ -64,31 +70,37 @@
   },
   "C++": {
    "hash": {
-    "ms": 294.3,
-    "mb": 67.28
+    "ms": 327.2,
+    "best": 326.2,
+    "mb": 67.21
    },
    "fib": {
-    "ms": 52.5,
-    "mb": 3.68
+    "ms": 72.2,
+    "best": 71.7,
+    "mb": 3.59
    },
    "sieve": {
-    "ms": 278.0,
-    "mb": 51.03
+    "ms": 454.4,
+    "best": 387.7,
+    "mb": 51.0
    },
    "sha": {
-    "ms": 114.8,
-    "mb": 35.27
+    "ms": 142.8,
+    "best": 142.5,
+    "mb": 35.19
    },
    "qsort": {
-    "ms": 154.6,
-    "mb": 18.52
+    "ms": 177.2,
+    "best": 175.8,
+    "mb": 18.48
    },
    "matmul": {
-    "ms": 45.0,
-    "mb": 8.92
+    "ms": 56.9,
+    "best": 55.0,
+    "mb": 8.88
    },
-   "startup_ms": 1.58,
-   "idle_mb": 3.38,
+   "startup_ms": 1.78,
+   "idle_mb": 3.27,
    "oob_near": "exit 0, printed READ 0",
    "oob_far": "SIGSEGV",
    "recursion": "SIGSEGV",
@@ -97,64 +109,76 @@
   },
   "Rust": {
    "hash": {
-    "ms": 293.0,
-    "mb": 66.1
+    "ms": 327.0,
+    "best": 326.1,
+    "mb": 66.14
    },
    "fib": {
-    "ms": 89.2,
-    "mb": 2.09
+    "ms": 111.0,
+    "best": 110.4,
+    "mb": 2.14
    },
    "sieve": {
-    "ms": 283.6,
-    "mb": 49.68
+    "ms": 484.8,
+    "best": 420.6,
+    "mb": 49.77
    },
    "sha": {
-    "ms": 111.0,
-    "mb": 34.15
+    "ms": 140.6,
+    "best": 140.3,
+    "mb": 34.09
    },
    "qsort": {
-    "ms": 156.8,
-    "mb": 17.39
+    "ms": 186.0,
+    "best": 184.5,
+    "mb": 17.37
    },
    "matmul": {
-    "ms": 49.1,
-    "mb": 5.42
+    "ms": 55.5,
+    "best": 54.3,
+    "mb": 5.52
    },
-   "startup_ms": 1.15,
-   "idle_mb": 2.03,
-   "oob_near": "exit 101: thread 'main' (20239) panicked at bench/rust/bench.rs:63:120:",
-   "oob_far": "exit 101: thread 'main' (20241) panicked at bench/rust/bench.rs:63:120:",
-   "recursion": "SIGABRT: thread 'main' (20243) has overflowed its stack",
-   "div_zero": "exit 101: thread 'main' (20245) panicked at bench/rust/bench.rs:64:75:",
+   "startup_ms": 1.33,
+   "idle_mb": 2.12,
+   "oob_near": "exit 101: thread 'main' (27779) panicked at bench/rust/bench.rs:63:120:",
+   "oob_far": "exit 101: thread 'main' (27781) panicked at bench/rust/bench.rs:63:120:",
+   "recursion": "SIGABRT: thread 'main' (27783) has overflowed its stack",
+   "div_zero": "exit 101: thread 'main' (27785) panicked at bench/rust/bench.rs:64:75:",
    "bytes": 377480
   },
   "Go": {
    "hash": {
-    "ms": 294.7,
-    "mb": 66.2
+    "ms": 327.8,
+    "best": 327.1,
+    "mb": 66.22
    },
    "fib": {
-    "ms": 152.0,
-    "mb": 1.93
+    "ms": 215.2,
+    "best": 214.7,
+    "mb": 1.96
    },
    "sieve": {
-    "ms": 314.1,
-    "mb": 49.93
+    "ms": 494.0,
+    "best": 428.2,
+    "mb": 49.97
    },
    "sha": {
-    "ms": 125.3,
-    "mb": 34.19
+    "ms": 189.3,
+    "best": 188.5,
+    "mb": 34.21
    },
    "qsort": {
-    "ms": 156.6,
-    "mb": 17.46
+    "ms": 192.1,
+    "best": 191.0,
+    "mb": 17.47
    },
    "matmul": {
-    "ms": 57.9,
-    "mb": 5.3
+    "ms": 88.6,
+    "best": 86.9,
+    "mb": 5.35
    },
-   "startup_ms": 1.44,
-   "idle_mb": 1.92,
+   "startup_ms": 1.35,
+   "idle_mb": 1.95,
    "oob_near": "exit 2: panic: runtime error: index out of range [40] with length 16",
    "oob_far": "exit 2: panic: runtime error: index out of range [300000000] with length 16",
    "recursion": "exit 2: runtime: goroutine stack exceeds 1000000000-byte limit",
@@ -163,31 +187,37 @@
   },
   "Java": {
    "hash": {
-    "ms": 299.5,
-    "mb": 105.72
+    "ms": 333.2,
+    "best": 332.4,
+    "mb": 106.36
    },
    "fib": {
-    "ms": 124.3,
-    "mb": 42.21
+    "ms": 176.2,
+    "best": 175.9,
+    "mb": 43.48
    },
    "sieve": {
-    "ms": 279.7,
-    "mb": 90.24
+    "ms": 513.7,
+    "best": 437.2,
+    "mb": 91.42
    },
    "sha": {
-    "ms": 184.7,
-    "mb": 77.08
+    "ms": 232.6,
+    "best": 222.3,
+    "mb": 77.05
    },
    "qsort": {
-    "ms": 185.9,
-    "mb": 59.1
+    "ms": 221.5,
+    "best": 213.7,
+    "mb": 59.23
    },
    "matmul": {
-    "ms": 64.7,
-    "mb": 45.58
+    "ms": 77.6,
+    "best": 76.9,
+    "mb": 45.79
    },
-   "startup_ms": 37.59,
-   "idle_mb": 38.56,
+   "startup_ms": 33.9,
+   "idle_mb": 38.59,
    "oob_near": "exit 1: Exception in thread \"main\" java.lang.ArrayIndexOutOfBoundsException: Index 40 out of bounds for length 16",
    "oob_far": "exit 1: Exception in thread \"main\" java.lang.ArrayIndexOutOfBoundsException: Index 300000000 out of bounds for length ",
    "recursion": "exit 1: Exception in thread \"main\" java.lang.StackOverflowError",
@@ -196,31 +226,37 @@
   },
   "C#": {
    "hash": {
-    "ms": 297.4,
-    "mb": 87.57
+    "ms": 330.4,
+    "best": 329.3,
+    "mb": 87.87
    },
    "fib": {
-    "ms": 176.7,
-    "mb": 23.21
+    "ms": 227.9,
+    "best": 224.6,
+    "mb": 23.61
    },
    "sieve": {
-    "ms": 320.5,
-    "mb": 71.31
+    "ms": 528.9,
+    "best": 492.9,
+    "mb": 71.62
    },
    "sha": {
-    "ms": 138.8,
-    "mb": 55.62
+    "ms": 181.7,
+    "best": 181.2,
+    "mb": 56.0
    },
    "qsort": {
-    "ms": 237.7,
-    "mb": 39.46
+    "ms": 273.4,
+    "best": 272.4,
+    "mb": 39.86
    },
    "matmul": {
-    "ms": 64.2,
-    "mb": 27.64
+    "ms": 94.2,
+    "best": 92.3,
+    "mb": 28.01
    },
-   "startup_ms": 21.66,
-   "idle_mb": 21.33,
+   "startup_ms": 25.29,
+   "idle_mb": 21.47,
    "oob_near": "SIGABRT: Unhandled exception. System.IndexOutOfRangeException: Index was outside the bounds of the array.",
    "oob_far": "SIGABRT: Unhandled exception. System.IndexOutOfRangeException: Index was outside the bounds of the array.",
    "recursion": "SIGABRT: Stack overflow.",
@@ -229,31 +265,37 @@
   },
   "JavaScript": {
    "hash": {
-    "ms": 1508.2,
-    "mb": 106.08
+    "ms": 1898.6,
+    "best": 1895.8,
+    "mb": 107.07
    },
    "fib": {
-    "ms": 297.9,
-    "mb": 39.37
+    "ms": 422.3,
+    "best": 420.5,
+    "mb": 39.79
    },
    "sieve": {
-    "ms": 349.9,
-    "mb": 87.65
+    "ms": 567.8,
+    "best": 513.7,
+    "mb": 87.83
    },
    "sha": {
-    "ms": 456.8,
-    "mb": 75.57
+    "ms": 680.0,
+    "best": 678.8,
+    "mb": 75.0
    },
    "qsort": {
-    "ms": 245.5,
-    "mb": 49.79
+    "ms": 298.2,
+    "best": 297.5,
+    "mb": 51.16
    },
    "matmul": {
-    "ms": 179.9,
-    "mb": 45.24
+    "ms": 280.3,
+    "best": 277.1,
+    "mb": 45.72
    },
-   "startup_ms": 20.4,
-   "idle_mb": 34.16,
+   "startup_ms": 22.55,
+   "idle_mb": 34.22,
    "oob_near": "exit 0, printed READ undefined",
    "oob_far": "exit 0, printed READ undefined",
    "recursion": "exit 1: /tmp/sb/bench.js:142",
@@ -262,31 +304,37 @@
   },
   "Python": {
    "hash": {
-    "ms": 17040.6,
-    "mb": 75.92
+    "ms": 25248.8,
+    "best": 25207.0,
+    "mb": 76.19
    },
    "fib": {
-    "ms": 3254.3,
-    "mb": 12.25
+    "ms": 5284.6,
+    "best": 5276.9,
+    "mb": 12.36
    },
    "sieve": {
-    "ms": 4361.6,
-    "mb": 59.7
+    "ms": 6468.1,
+    "best": 6452.6,
+    "mb": 59.84
    },
    "sha": {
-    "ms": 56711.8,
-    "mb": 44.02
+    "ms": 84188.0,
+    "best": 83714.6,
+    "mb": 44.22
    },
    "qsort": {
-    "ms": 3175.2,
-    "mb": 27.32
+    "ms": 4847.6,
+    "best": 4828.1,
+    "mb": 27.42
    },
    "matmul": {
-    "ms": 8205.9,
-    "mb": 16.46
+    "ms": 10532.1,
+    "best": 10531.0,
+    "mb": 16.72
    },
-   "startup_ms": 13.97,
-   "idle_mb": 12.0,
+   "startup_ms": 17.6,
+   "idle_mb": 12.29,
    "oob_near": "exit 1: Traceback (most recent call last):",
    "oob_far": "exit 1: Traceback (most recent call last):",
    "recursion": "exit 1: Traceback (most recent call last):",
@@ -295,61 +343,73 @@
   },
   "P-Type": {
    "hash": {
-    "ms": 293.5,
-    "mb": 64.01
+    "ms": 342.9,
+    "best": 342.1,
+    "mb": 64.0
    },
    "fib": {
-    "ms": 134.6,
-    "mb": 0.48
+    "ms": 146.8,
+    "best": 146.4,
+    "mb": 0.57
    },
    "sieve": {
-    "ms": 337.6,
+    "ms": 522.9,
+    "best": 454.1,
     "mb": 47.62
    },
    "sha": {
-    "ms": 195.6,
+    "ms": 220.4,
+    "best": 219.7,
     "mb": 32.0
    },
    "qsort": {
-    "ms": 212.3,
+    "ms": 201.7,
+    "best": 199.6,
     "mb": 15.25
    },
    "matmul": {
-    "ms": 63.6,
+    "ms": 90.3,
+    "best": 88.9,
     "mb": 3.38
    },
-   "startup_ms": 0.21,
-   "idle_mb": 0.48,
+   "startup_ms": 0.22,
+   "idle_mb": 0.57,
    "oob_near": "SIGILL",
    "oob_far": "SIGILL",
    "recursion": "SIGILL",
    "div_zero": "SIGILL",
-   "bytes": 8952
+   "bytes": 8359
   },
   "P-Type (p build)": {
    "hash": {
-    "ms": 292.2,
-    "mb": 65.76
+    "ms": 343.6,
+    "best": 342.5,
+    "mb": 65.59
    },
    "fib": {
-    "ms": 170.2,
-    "mb": 1.64
+    "ms": 210.0,
+    "best": 209.6,
+    "mb": 1.58
    },
    "sieve": {
-    "ms": 328.0,
-    "mb": 49.39
+    "ms": 533.1,
+    "best": 481.4,
+    "mb": 49.33
    },
    "sha": {
-    "ms": 206.8,
-    "mb": 33.76
+    "ms": 294.6,
+    "best": 293.8,
+    "mb": 33.59
    },
    "qsort": {
-    "ms": 167.4,
-    "mb": 17.01
+    "ms": 201.6,
+    "best": 200.2,
+    "mb": 16.95
    },
    "matmul": {
-    "ms": 70.4,
-    "mb": 5.14
+    "ms": 96.4,
+    "best": 93.4,
+    "mb": 4.96
    }
   }
  }

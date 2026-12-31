@@ -10,7 +10,7 @@ const NAME = { 'P-Type': 'P-Type · pc', 'P-Type (p build)': 'P-Type · p build'
 const cpu = c => c.replace(/\(R\)|Processor/g, '').replace(/\s+/g, ' ').trim()
 const machine = `${cpu(M.cpu)}, ${M.cores} cores`
 const DAY = new Date(M.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/ /g, '\u00a0')
-const DATE = `P-Type\u00a0${M.versions['P-Type']}, compiler\u00a0${M.commit}, ${DAY}`
+const DATE = `<span style="white-space:nowrap">P-Type</span>\u00a0${M.versions['P-Type']}, compiler\u00a0${M.commit}, ${DAY}`
 const bytes = b => b < 1e3 ? `${b} B` : b < 1e6 ? `${(b / 1000).toFixed(b < 1e4 ? 1 : 0)} KB` : `${(b / 1e6).toFixed(1)} MB`
 const x2 = v => v < 10 ? v.toFixed(2) + '×' : Math.round(v) + '×'
 /* ranked bars. rows: [label, value, p?], fmt, optional cap (longer bars are cut and marked), optional ref line {v, label} */
@@ -61,7 +61,7 @@ const jobs = [
   { out: 'docs/look/charts/speed', w: 880, html: t => card('Speed, task by task', `Time relative to C (gcc -O2). 1.00× is as fast as C and shorter is better. Every program returns the same checksum.`,
     `<div style="display:flex;gap:20px;font-size:12.5px;color:${t.soft};margin:-8px 0 20px">${[[t.accent, 'P-Type · pc, the self-hosted compiler'], [t.accent2, 'P-Type · p build, the reference compiler'], [t.bar, 'other languages']].map(([c, n]) => `<span style="display:flex;align-items:center;gap:7px"><i style="width:12px;height:12px;border-radius:3px;background:${c}"></i>${n}</span>`).join('')}</div>` +
     grid(2, K.map(k => panel(KN[k], `C takes ${Math.round(R.C[k].ms)} ms`, bars(t, kernelRows(k), x2, { ...small, lw: 116, cap: 6.5, ref: { v: 1 } }), t)), '26px 40px'),
-    `Dashed line: C. Cut bars run past 6.5×. Best of ${M.rounds} interleaved rounds (Python: ${M.python_rounds}). JavaScript has no fast 64-bit integer, so its hash and matrix code split each number. ${machine}, ${DATE}.`) },
+    `Dashed line: C. Cut bars run past 6.5×. Middle time of ${M.rounds} interleaved rounds (Python: ${M.python_rounds}). JavaScript has no fast 64-bit integer, so its hash and matrix code split each number. ${machine}, ${DATE}.`) },
 
   { out: 'docs/look/charts/speed-overall', w: 880, html: t => card('Speed overall', 'Geometric mean of the six tasks, relative to C (gcc -O2). Shorter is better.',
     bars(t, speedLangs.map(l => [NAME[l] ?? l, geo(l), l === 'P-Type' ? 1 : isP(l) ? 2 : 0]).sort((a, b) => a[1] - b[1]), x2, { lw: 132, rh: 28, th: 15, cap: 6, ref: { v: 1 }, fs: 13.5 }),
@@ -98,7 +98,7 @@ const jobs = [
   { out: 'docs/look/charts/progress', w: 880, html: t => card('The self-hosted compiler since 22 December', 'Time relative to C (gcc -O2). The programs did not change, only pc did. Shorter is better.',
     `<div style="display:flex;gap:20px;font-size:12.5px;color:${t.soft};margin:-8px 0 14px">${[[t.bar, 'pc on 22 December'], [t.accent, `pc on ${DAY.replace(/\u00a0\d{4}$/, '')}`]].map(([c, n]) => `<span style="display:flex;align-items:center;gap:7px"><i style="width:12px;height:12px;border-radius:3px;background:${c}"></i>${n}</span>`).join('')}</div>` +
     (() => { const P = PCH.ms, max = Math.max(...K.map(k => P[k].before / P[k].C)); return K.map(k => `<div style="display:flex;align-items:center;padding:7px 0;border-top:1px solid ${t.grid}"><span style="width:150px;font-size:13.5px">${KN[k]}</span><div style="flex:1;margin-right:64px">${['before', 'after'].map(w => { const v = P[k][w] / P[k].C; return `<div style="display:flex;align-items:center;height:16px"><i style="height:12px;width:${v / max * 100}%;flex:none;background:${w === 'after' ? t.accent : t.bar};border-radius:0 3px 3px 0"></i><b class="num" style="margin-left:7px;font-size:12.5px;font-weight:${w === 'after' ? 600 : 400};color:${w === 'after' ? t.ink : t.soft}">${x2(v)}</b></div>` }).join('')}</div></div>`).join('') })(),
-    `Geometric mean: ${x2(PCH.geomean.before)} before, ${x2(PCH.geomean.after)} now. Best of ${PCH.runs} interleaved runs. Commits ${PCH.before} and ${PCH.after}. ${cpu(PCH.cpu)}, ${DAY}.`) },
+    `Geometric mean: ${x2(PCH.geomean.before)} before, ${x2(PCH.geomean.after)} now. Middle time of ${PCH.runs} interleaved runs. Commits ${PCH.before} and ${PCH.after}. ${cpu(PCH.cpu)}, ${DAY}.`) },
 ]
 await render(jobs); await done()
 console.log(LANGS.concat('P-Type (p build)').map(l => `${l}: geo ${geo(l).toFixed(2)}`).join('  '))

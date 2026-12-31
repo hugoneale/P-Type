@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The charts show the faster `pc`.** All nine languages were measured again with the compiler of 31 December. The benchmarks now take
+  the middle time of the rounds instead of the best, so one lucky round on a shared machine no longer moves a bar.
+
 - **Bare-metal images up to 15 MiB of code, and 16 MiB of source.** The `target bare` layout of `pc` moved the boot tables, the stack
   and the statics from 6 MiB to 16 MiB (`0x1000000`, first static at `0x1048000`), so code may fill `0x100000`-`0xffffff`; NeOS was
   40 KB short of the old 5 MiB. `pc` now reads 16 MiB of source (it was 8), and says error 94 as soon as the code outgrows its room

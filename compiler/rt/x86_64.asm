@@ -7,7 +7,7 @@ default rel
 base:
   dd vadd8-base, vadd16-base, vadd32-base, vadd64-base, vsub8-base, vsub16-base, vsub32-base, vsub64-base
   dd vand-base, vor-base, vxor-base, vminu8-base, vmaxu8-base, vcopy-base, vfill8-base, vsum8-base, veq-base, vfind8-base
-  dd vf32add-base, vf32sub-base, vf32mul-base, vf32div-base, vf32scale-base, vf32axpy-base, vf32dot-base, vf32sum-base
+  dd vf32add-base, vf32sub-base, vf32mul-base, vf32div-base, vf32scal-base, vf32axpy-base, vf32dot-base, vf32sum-base
 
 vbad: mov eax, 1
   ret
@@ -410,7 +410,7 @@ FBIN vf32div, divps, divss
   ret
 %endmacro
 
-FSC vf32scale, 0
+FSC vf32scal, 0
 FSC vf32axpy, 1
 
 ; FRED name, dot: R = the sum of A[i] * B[i] (dot) or of A[i], in the order the language fixes: eight running sums, element i into

@@ -4,7 +4,7 @@
 base:
 	.word vadd8-base, vadd16-base, vadd32-base, vadd64-base, vsub8-base, vsub16-base, vsub32-base, vsub64-base
 	.word vand-base, vor-base, vxor-base, vminu8-base, vmaxu8-base, vcopy-base, vfill8-base, vsum8-base, veq-base, vfind8-base
-	.word vf32add-base, vf32sub-base, vf32mul-base, vf32div-base, vf32scale-base, vf32axpy-base, vf32dot-base, vf32sum-base
+	.word vf32add-base, vf32sub-base, vf32mul-base, vf32div-base, vf32scal-base, vf32axpy-base, vf32dot-base, vf32sum-base
 vbad:	mov x0, #1
 	ret
 .macro OVL r
@@ -209,7 +209,7 @@ vfind8:	and x2, x2, #0xff
 2:	mov x0, #0
 	ret
 .endm
-	FSC vf32scale, 0
+	FSC vf32scal, 0
 	FSC vf32axpy, 1
 // eight running sums, element i into sum i mod 8 (v4 holds sums 0..3, v5 sums 4..7), then ((s0+s4)+(s2+s6)) + ((s1+s5)+(s3+s7)).
 // A short last block is filled with zeros on the stack.

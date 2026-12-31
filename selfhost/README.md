@@ -57,7 +57,14 @@ every NaN, `ftoi` traps on a NaN and on a number that does not fit. Literals are
 may stand inside a compact expression. The code uses SSE2 through xmm0 and xmm1: a kernel that runs it must have switched SSE on
 and must save those registers when it changes task. `tests/test_pc_float.py`.
 
-## Errors
+## Bulk vector operations (Prism)
+
+All 26 of the reference: `vadd8 D A B` and its family, `vcopy`, `vfill8`, `x = vsum8 A`, `x = veq A B`, `x = vfind8 A V`, and
+the f32 ones, `vf32add vf32sub vf32mul vf32div`, `vf32scal D A x`, `vf32axpy D A x`, `vf32dot R A B`, `vf32sum R A`
+(`docs/LANGUAGE.md`, "SIMD"). The loops are the reference's own SSE2 helpers: `tools/gen_pcrt.py` writes their bytes into `pc.p`,
+`pc` puts them behind the code of a program that uses one, and a program that uses none is byte for byte what it was. A use
+compiles to a call, and a refusal (lengths that differ, half an overlap) to a trap. As with floats, a kernel must have SSE on
+and save the xmm registers. `tests/test_pc_vec.py`.
 
 `pc: error E line N: what it means`, then the line itself. The words live in `selfhost/errors.txt`; `tools/gen_pcerr.py`
 writes them into `pc.p` and into this table.
@@ -148,6 +155,7 @@ writes them into `pc.p` and into this table.
 | 104 | a test with no comparison in it |
 | 105 | words left over after an expression |
 | 106 | a float literal pc cannot read, or one of over 800 digits |
+| 107 | a vector operation with the wrong number of buffers or values |
 <!-- errors-end -->
 That section of `pc.p` is itself written in the compact form.
 
@@ -218,7 +226,7 @@ its own copy and its own line. Anything but a single number from 3 to 9 after `m
 ## What it does not do yet (honest list)
 
 - `use`/`import`, `struct`, `enum`, `table`, macros and the sister languages still need the Python front end (`ppre.py`).
-- No narrow types, threads, function pointers, vectors, regions or dP.
+- No narrow types, threads, function pointers, regions or dP.
 - x86-64 only (Linux programs or bare kernels). The AArch64 and RISC-V backends are still Python.
 - Variables live in registers and loops are tight (see `docs/OPTIMISATION.md`), short functions are
   compiled in place, but nothing is vectorised (fib(38): 0.20 s, C 0.07 s).

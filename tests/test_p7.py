@@ -221,7 +221,7 @@ def f32buf(n, wild):
         else: out.append(struct.unpack('<I', struct.pack('<f', rnd.uniform(-100, 100) * 10 ** rnd.choice((-20, -3, 0, 0, 0, 3, 18))))[0])
     return struct.pack(f'<{n}I', *out)
 fsrc = "".join(f"fn e3_{k} d:buf a:buf b:buf -> i64\n  {op} d a b\n  ret 0\nendfn\n" for k, op in enumerate(('vf32add', 'vf32sub', 'vf32mul', 'vf32div')))
-fsrc += "".join(f"fn e2_{k} d:buf a:buf x:i64 -> i64\n  {op} d a x\n  ret 0\nendfn\n" for k, op in enumerate(('vf32scale', 'vf32axpy')))
+fsrc += "".join(f"fn e2_{k} d:buf a:buf x:i64 -> i64\n  {op} d a x\n  ret 0\nendfn\n" for k, op in enumerate(('vf32scal', 'vf32axpy')))
 fsrc += """
 fn red_0 r:buf a:buf b:buf -> i64
   vf32dot r a b
@@ -243,7 +243,7 @@ fn inplace op:i64 s:buf o1:i64 n:i64 x:i64 -> i64
     vf32div d d a
   end
   if eq op 2
-    vf32scale d a x
+    vf32scal d a x
   end
   if eq op 3
     vf32axpy d a x

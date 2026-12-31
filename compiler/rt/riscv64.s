@@ -6,7 +6,7 @@
 base:
 	.word vadd8-base, vadd16-base, vadd32-base, vadd64-base, vsub8-base, vsub16-base, vsub32-base, vsub64-base
 	.word vand-base, vor-base, vxor-base, vminu8-base, vmaxu8-base, vcopy-base, vfill8-base, vsum8-base, veq-base, vfind8-base
-	.word vf32add-base, vf32sub-base, vf32mul-base, vf32div-base, vf32scale-base, vf32axpy-base, vf32dot-base, vf32sum-base
+	.word vf32add-base, vf32sub-base, vf32mul-base, vf32div-base, vf32scal-base, vf32axpy-base, vf32dot-base, vf32sum-base
 vbad:	li a0, 1
 	ret
 .macro OVL r
@@ -227,7 +227,7 @@ vfind8:	andi a2, a2, 0xff
 2:	li a0, 0
 	ret
 .endm
-	FSC vf32scale, 0
+	FSC vf32scal, 0
 	FSC vf32axpy, 1
 # eight running sums fa0..fa7, element i into sum i mod 8, then ((s0+s4)+(s2+s6)) + ((s1+s5)+(s3+s7))
 .macro FRED name, dot

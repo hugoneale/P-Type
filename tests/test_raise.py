@@ -3,7 +3,7 @@
   1. small cases: what is folded, and what must not be (a value used twice, a value needed later, a call moved past a call,
      a name that would lose the line that first assigns it, a variable named like a comparison, names `p op` makes up);
   2. the compiler itself: selfhost/pc.p raised, lowered and compiled gives a compiler that writes the seed byte for byte."""
-import os, subprocess, sys, tempfile
+import re, os, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'compiler')); sys.path.insert(0, os.path.join(ROOT, 'tools'))
 sys.setrecursionlimit(100000)
@@ -44,6 +44,7 @@ with tempfile.TemporaryDirectory() as d:
         out = subprocess.run([pc2], input=src.encode(), capture_output=True).stdout
         check('the compiler built from it writes the seed byte for byte', out == open(PC, 'rb').read())
 n0, n1 = len(src.split('\n')), len(raised.split('\n'))
-check(f'pc.p is shorter raised ({n0} to {n1} lines)', n1 < n0 * 0.92)
+gen = sum(len(m.split('\n')) for m in re.findall(r'^; (?:errors|vec)-begin.*?^; (?:errors|vec)-end', src, re.S | re.M))   # written by tools: nothing to fold
+check(f'pc.p is shorter raised ({n0} to {n1} lines, {gen} of them generated)', n1 - gen < (n0 - gen) * 0.92)
 print('test_raise:', 'all passed' if not fails else f'{fails} failed')
 sys.exit(1 if fails else 0)

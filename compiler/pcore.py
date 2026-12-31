@@ -37,7 +37,7 @@ VECS = {'vadd8': (3, 0, 0, 1), 'vadd16': (3, 0, 0, 2), 'vadd32': (3, 0, 0, 4), '
         'vcopy': (2, 0, 0, 1), 'vfill8': (1, 1, 0, 1), 'vsum8': (1, 0, 1, 1), 'veq': (2, 0, 1, 1), 'vfind8': (1, 1, 1, 1),
         # f32 elements (Prism). Element by element they give what f32add .. f32div give, one NaN included.
         'vf32add': (3, 0, 0, 4), 'vf32sub': (3, 0, 0, 4), 'vf32mul': (3, 0, 0, 4), 'vf32div': (3, 0, 0, 4),
-        'vf32scale': (2, 1, 0, 4),                             # D[i] = A[i] * x
+        'vf32scal': (2, 1, 0, 4),                             # D[i] = A[i] * x
         'vf32axpy': (2, 1, 0, 4),                              # D[i] = D[i] + x * A[i]: the product is rounded, then the sum
         # R is one f32 (4 bytes). Eight running sums, element i into sum i mod 8, each from +0.0; then
         # ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7)). That order is the language, so every machine gives the same bits.
@@ -1379,7 +1379,7 @@ def vec_op(op, bufs, x):
     if op.startswith('vf32'):
         n = d.n // 4
         A = struct.unpack(f'<{n}I', bytes(bufs[1].mem[bufs[1].off:bufs[1].off + d.n]))
-        if op == 'vf32scale':
+        if op == 'vf32scal':
             out = [_f32alu('f32mul', u, x) for u in A]
         elif op == 'vf32axpy':
             D = struct.unpack(f'<{n}I', bytes(d.mem[d.off:d.off + d.n]))

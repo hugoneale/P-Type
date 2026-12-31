@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-- **Bulk f32 operations (Prism), in the reference toolchain.** `vf32add vf32sub vf32mul vf32div` element by element, `vf32scale`,
+- **Bulk f32 operations (Prism), in the reference toolchain.** `vf32add vf32sub vf32mul vf32div` element by element, `vf32scal`,
   `vf32axpy` (D += x * A), `vf32dot` and `vf32sum`. They are checked once and run with SSE2 on x86-64 (no AVX, which NeOS does
   not switch on), NEON sums on AArch64 and scalar loops on RISC-V. The order of a sum is fixed by the language (eight running
   sums), so the VM and all three processors give the same bits: 357 cases in `tests/test_p7.py`, NaN, traps and overlap included.
-  Not yet in `pc`.
+  `pc` has them too, with the 18 older vector operations it never had: it carries the reference's SSE2 helpers and adds them only
+  to a program that uses one. All 26 agree with the reference VM on 1,872 inputs (`tests/test_pc_vec.py`). A 256 x 256 matrix
+  multiply written with `vf32axpy` runs in 3.5 ms where the scalar loop takes 28 ms, with the same bits.
 - **Floating point in `pc` (Prism).** The seventeen float operations of the reference, f64 and f32, and float literals, with the same
   bits as the reference on 2,752 operations and 876 literals, NaN and traps included. A literal is read with whole numbers only and
   rounded correctly, so the compiler needs no floats to build itself. `lib/tn.p`, the tensor library, built by `pc`, trains its

@@ -351,7 +351,7 @@ Whole-buffer operations, checked once, then run with SIMD:
 | `vcopy D A`, `vfill8 D V` | copy, fill with a byte |
 | `x = vsum8 A`, `x = veq A B`, `x = vfind8 A V` | sum of bytes; 1 if equal; index of the first byte V (or len) |
 | `vf32add D A B`, `vf32sub`, `vf32mul`, `vf32div` | f32 elements: D[i] = A[i] op B[i], the bits `f32add` .. `f32div` give |
-| `vf32scale D A x`, `vf32axpy D A x` | D[i] = A[i] * x; D[i] = D[i] + x * A[i] (the product is rounded, then the sum: no fused multiply-add) |
+| `vf32scal D A x`, `vf32axpy D A x` | D[i] = A[i] * x; D[i] = D[i] + x * A[i] (the product is rounded, then the sum: no fused multiply-add) |
 | `vf32dot R A B`, `vf32sum R A` | R, a buf of 4 bytes, gets the sum of A[i] * B[i], or of A[i] |
 The order of a sum is part of the language, so `vf32dot` and `vf32sum` give the same bits on every machine: eight running sums that
 start at +0.0, element i added to sum i mod 8, then ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7)). That is the order two SSE

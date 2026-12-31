@@ -5,7 +5,7 @@
  "area": "Self-hosted compiler",
  "why": "Recursion is where pc is furthest behind: 4.8 times as long as C, when the reference compiler needs 2.7. NeOS is built with pc.",
  "what": "When a function ends by calling itself and adding the result to something, pc now jumps back to the start and keeps a running value. The reference compiler already does this. Every other return adds the running value to its own result.",
- "state": "proved",
+ "state": "merged",
  "started": "2026-12-29",
  "tried": [
   {

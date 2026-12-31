@@ -1,0 +1,368 @@
+{
+ "id": "0002",
+ "title": "Faster code from pc in six places",
+ "kind": "improve",
+ "area": "Self-hosted compiler",
+ "why": "pc builds NeOS and is 1.50 times C. SHA-256 (1.81), sorting (1.28) and recursion (2.96) lose most, to values kept in memory and to extra jumps.",
+ "what": "Values that live between two calls use the registers a call may change. Leaving a loop is one jump, a function that returns at once skips its frame, and sums, 32-bit rotations and stores of constants take one instruction.",
+ "state": "proved",
+ "started": "2026-12-29",
+ "tried": [
+  {
+   "what": "Start every loop on a 16-byte line",
+   "result": "No gain over eight code placements; the spread between runs was larger than any difference"
+  },
+  {
+   "what": "Leave out the stack check in functions that call nothing",
+   "result": "Not done: the bare target leaves only 4 KiB below the limit, and the gain is one compare a call"
+  },
+  {
+   "what": "Compile fib into itself, as gcc does",
+   "result": "Not done: only recursion would gain, and its time is mostly mispredicted jumps"
+  }
+ ],
+ "proof": {
+  "kind": "improve",
+  "base": "22d3b19",
+  "commit": "08a1a01",
+  "content": "c2e5007d996e4d10",
+  "files": 9,
+  "when": "2026-12-29T18:33Z",
+  "seconds": 278,
+  "ok": true,
+  "checks": [
+   {
+    "id": "guard",
+    "title": "Protected parts",
+    "state": "pass",
+    "line": "Verifier, tests and benchmarks untouched",
+    "seconds": 0.1,
+    "details": {
+     "files": [
+      "CHANGELOG.md",
+      "bootstrap/pc-x86_64",
+      "docs/OPTIMISATION.md",
+      "selfhost/pc.p",
+      "studio/changes/0001-turn-the-last-self-call-into-a-loop-in-pc.json",
+      "studio/changes/0002-faster-code-from-pc-in-six-places.json",
+      "studio/data/experiments.jsonl",
+      "studio/data/scores.jsonl",
+      "tests/test_pc_fast.py"
+     ],
+     "verifier_changed": false,
+     "tests_changed": []
+    }
+   },
+   {
+    "id": "rebuild",
+    "title": "Rebuilds itself",
+    "state": "pass",
+    "line": "pc compiles its own source to the same 90,028 bytes",
+    "seconds": 0.0,
+    "details": {}
+   },
+   {
+    "id": "output",
+    "title": "Compiled programs",
+    "state": "pass",
+    "line": "3 of 91 compiled programs changed",
+    "seconds": 1.8,
+    "details": {
+     "compared": 91,
+     "different": [
+      "examples/bare/hello_kernel.p pc",
+      "examples/bare/interrupts.p pc",
+      "selfhost/pc.p pc"
+     ]
+    }
+   },
+   {
+    "id": "tests",
+    "title": "Tests",
+    "state": "pass",
+    "line": "24 suites pass",
+    "seconds": 63.4,
+    "details": {
+     "suites": [
+      {
+       "name": "test_core",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_float",
+       "state": "pass",
+       "last": "3000 comparisons, mismatches: 0"
+      },
+      {
+       "name": "test_std",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_docs",
+       "state": "pass",
+       "last": "28 code blocks verified, 25 expectations run (VM, optimised VM, native); failures: 0"
+      },
+      {
+       "name": "test_dp",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_ppm",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_report",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_std2",
+       "state": "pass",
+       "last": "51 checks, failures: 0"
+      },
+      {
+       "name": "test_p7",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_selfhost",
+       "state": "pass",
+       "last": "selfhost: 347 checks ok (fixpoint, 5 programs, 150 fuzz cases of which 52 trap, 150 with registers of which 30 trap, 24 rejections, 6 traps, kernel booted in QEMU)"
+      },
+      {
+       "name": "test_fx",
+       "state": "pass",
+       "last": "fx: 13 checks ok (golden frame, two compilers agree, kernel booted in QEMU, identical pixels)"
+      },
+      {
+       "name": "test_family",
+       "state": "pass",
+       "last": "family: 47 checks passed"
+      },
+      {
+       "name": "test_motion",
+       "state": "pass",
+       "last": "oP: 54 checks"
+      },
+      {
+       "name": "test_opt",
+       "state": "pass",
+       "last": "opt: 1801 checks ok (300 accumulator rewrites, 300 loop nests)"
+      },
+      {
+       "name": "test_compact",
+       "state": "pass",
+       "last": "compact: 860 checks ok"
+      },
+      {
+       "name": "test_kernel_hw",
+       "state": "pass",
+       "last": "kernel_hw: 27 checks ok (10 rejections, booted in QEMU)"
+      },
+      {
+       "name": "test_kernel_smp",
+       "state": "pass",
+       "last": "kernel_smp: 22 checks ok (atomics, user target header and entry, rejections)"
+      },
+      {
+       "name": "test_aplm",
+       "state": "pass",
+       "last": "PASS aP-LM / aP-RX"
+      },
+      {
+       "name": "test_contracts",
+       "state": "pass",
+       "last": "contracts: 88 checks passed"
+      },
+      {
+       "name": "test_studio",
+       "state": "pass",
+       "last": "studio: 45 checks ok"
+      },
+      {
+       "name": "test_a64",
+       "state": "pass",
+       "last": "failures: 0"
+      },
+      {
+       "name": "test_a64_bare",
+       "state": "pass",
+       "last": "PASS hardware forms need !hw"
+      },
+      {
+       "name": "test_pc_accum",
+       "state": "pass",
+       "last": "pc_accum: 419 checks ok (400 random functions)"
+      },
+      {
+       "name": "test_pc_fast",
+       "state": "pass",
+       "last": "pc_fast: 408 checks ok (393 random programs, 0 of them trap)"
+      }
+     ],
+     "removed": []
+    }
+   },
+   {
+    "id": "stress",
+    "title": "Hostile input",
+    "state": "pass",
+    "line": "171,428 broken programs and 1,566 random ones, no failures",
+    "seconds": 21.7,
+    "details": {
+     "A parser soup inputs": 168217,
+     "B mutants": 3211,
+     "B rejected cleanly": 2882,
+     "B valid mutants": 329,
+     "B VM runs": 4135,
+     "B VM-vs-native comparisons": 133,
+     "C optimiser VM comparisons": 1566,
+     "C optimised-native comparisons": 330,
+     "C instructions removed by the optimiser": "0.1%",
+     "D verified mutants": 64,
+     "D native runs": 64,
+     "D unclean crashes": 0,
+     "failures": 0,
+     "seconds_per_section": 5.0
+    }
+   },
+   {
+    "id": "speed",
+    "title": "Speed",
+    "state": "pass",
+    "line": "Faster: SHA-256 (pc) 26%, Recursion (pc) 16%, Sorting (pc) 12%",
+    "seconds": 190.2,
+    "details": {
+     "runs": 9,
+     "noise": 0.03,
+     "rows": [
+      {
+       "kernel": "hash",
+       "compiler": "ref",
+       "C": 368.1,
+       "before": 360.4,
+       "after": 363.5,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "hash",
+       "compiler": "pc",
+       "C": 368.1,
+       "before": 364.7,
+       "after": 369.7,
+       "same_code": false,
+       "change": 0.0137
+      },
+      {
+       "kernel": "fib",
+       "compiler": "ref",
+       "C": 68.2,
+       "before": 184.0,
+       "after": 190.6,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "fib",
+       "compiler": "pc",
+       "C": 68.2,
+       "before": 208.3,
+       "after": 170.2,
+       "same_code": false,
+       "change": -0.1624
+      },
+      {
+       "kernel": "sieve",
+       "compiler": "ref",
+       "C": 260.9,
+       "before": 327.8,
+       "after": 346.6,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "sieve",
+       "compiler": "pc",
+       "C": 260.9,
+       "before": 320.9,
+       "after": 340.8,
+       "same_code": false,
+       "change": 0.0
+      },
+      {
+       "kernel": "sha",
+       "compiler": "ref",
+       "C": 136.8,
+       "before": 289.0,
+       "after": 284.9,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "sha",
+       "compiler": "pc",
+       "C": 136.8,
+       "before": 251.3,
+       "after": 186.2,
+       "same_code": false,
+       "change": -0.2591
+      },
+      {
+       "kernel": "qsort",
+       "compiler": "ref",
+       "C": 196.1,
+       "before": 218.4,
+       "after": 216.5,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "qsort",
+       "compiler": "pc",
+       "C": 196.1,
+       "before": 251.5,
+       "after": 220.9,
+       "same_code": false,
+       "change": -0.1217
+      },
+      {
+       "kernel": "matmul",
+       "compiler": "ref",
+       "C": 60.9,
+       "before": 82.8,
+       "after": 85.0,
+       "same_code": true,
+       "change": 0.0
+      },
+      {
+       "kernel": "matmul",
+       "compiler": "pc",
+       "C": 60.9,
+       "before": 82.1,
+       "after": 81.0,
+       "same_code": false,
+       "change": -0.0134
+      }
+     ],
+     "gap": {
+      "base": {
+       "ref": 1.483,
+       "pc": 1.509
+      },
+      "candidate": {
+       "ref": 1.508,
+       "pc": 1.372
+      }
+     }
+    }
+   }
+  ]
+ },
+ "pr": "https://github.com/hugoneale/P-Type/pull/17"
+}

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Bare-metal images up to 15 MiB of code, and 16 MiB of source.** The `target bare` layout of `pc` moved the boot tables, the stack
+  and the statics from 6 MiB to 16 MiB (`0x1000000`, first static at `0x1048000`), so code may fill `0x100000`-`0xffffff`; NeOS was
+  40 KB short of the old 5 MiB. `pc` now reads 16 MiB of source (it was 8), and says error 94 as soon as the code outgrows its room
+  instead of at the end. An image says where its statics begin: its entry code starts with `cli` and a store to that place + 8, which
+  is what NeOS reads (kernel/vm.p, tools/mkiso_image.py), so NeOS builds with this compiler and the one before. A machine needs
+  10 MiB more memory for the same image.
+
 - **A new look on GitHub.** A flat mark whose bowl holds the thirteen family colours, a header and a page for each sister language
   (`docs/family/`), and nine charts, all in light and dark. `brand/src/look/` draws every picture from `brand/family.json` and the
   measured files, so no number in a chart is typed by hand. See `brand/BRAND.md`.
@@ -17,6 +24,13 @@
 - **A `target user` program may have 128 MiB of statics** (was 16). NeOS moves its apps out of the kernel (roadmap 3.3), and the Image
   Viewer, which works a photo out in its own process, needs 80 MiB. One number in `selfhost/pc.p`; the seed is rebuilt and the fixpoint
   holds. A program with more is still refused with error 94 (`tests/test_kernel_smp.py`).
+
+- **`pc` makes faster and smaller code in six places.** A variable whose life holds no call uses the registers a call may change, also in
+  a function that calls elsewhere; `if` / `break` / `end` is one jump; a function that begins with a test of its parameters returns before
+  it makes a frame; sums, 32-bit rotations, the mask `0xffffffff` and stores of constants take one instruction each. Against C over the six
+  programs: 1.50 to 1.40 times (SHA-256 1.81 to 1.31, sorting 1.28 to 1.15, recursion 2.96 to 2.51). `pc` itself is 7 % smaller
+  (97,325 to 90,028 bytes) and the NeOS image 5.6 % smaller. The seed is rebuilt and the fixpoint holds. Change 0002 in the Studio, with its
+  own test, `tests/test_pc_fast.py`.
 
 - **`pc` turns the last self call into a loop** when its result is only added to something (also `mul`, `xor`, `or`, `and`), as the reference
   compiler already did. Recursion is 40 % faster: fib(38) takes 200 ms instead of 331. A recursion of this shape that used to run out of stack

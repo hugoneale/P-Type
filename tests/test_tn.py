@@ -208,6 +208,35 @@ if native:
     checks += 1
     if block(True) != got: bad += 1; print('VM and native differ: transformer block')
 
+# 3d. a weight file written by the real safetensors library, read tensor by tensor
+WFILE = os.path.join(HERE, 'data', 'tn_weights.safetensors')
+if RECORD:
+    from safetensors.torch import save_file
+    g = torch.Generator().manual_seed(3)
+    save_file({'model.embed.weight': torch.randn(5, 4, generator=g), 'layers.0.bias': torch.randn(7, generator=g),
+               'half': torch.randn(3, 2, 2, generator=g).half(), 'one': torch.tensor(2.5), 'four.d': torch.randn(2, 1, 3, 2, generator=g),
+               'ids': torch.arange(6), 'edge': torch.tensor([0.0, -0.0, 6e-8, -3e-5, 65504.0, float('inf'), float('-inf')]).half()},
+              WFILE, metadata={'format': 'pt', 'note': 'a "quoted" {brace} [bracket], comma'})
+    from safetensors.torch import load_file
+    expect['weights'] = {k: [list(v.shape), v.float().flatten().tolist()] for k, v in load_file(WFILE).items() if k != 'ids'}
+wfile = bytearray(open(WFILE, 'rb').read())
+def load(name, vm=False, data=None):
+    A = Arena(vm=vm); f = data if data is not None else wfile
+    t = run_vm(mod, 'tn_st_load', [Buf(A.m), Buf(bytearray(f)), Buf(bytearray(name.encode()))], fuel=10**9) if vm else native.call('tn_st_load', [A.m, bytearray(f), bytearray(name.encode())])
+    t = t - (1 << 64) if t >= 1 << 63 else t
+    if t < 0: return t
+    return [[A('tn_dim', t, i) for i in range(A('tn_ndim', t))], A.read(t)]
+for name, (shape, vals) in expect['weights'].items():
+    got = load(name, vm=native is None); checks += 1
+    if got in (-2, -22) or got[0] != (shape or [1]) or [f2b(v) for v in got[1]] != [f2b(v) for v in vals]: bad += 1; print('MISMATCH weight file', name, got)
+    if native:
+        checks += 1
+        if load(name, vm=True) != got: bad += 1; print('VM and native differ: weight file', name)
+for name, want in (('ids', -22), ('nothing', -2), ('__metadata__', -22), ('model.embed', -2)):
+    checks += 1
+    if load(name, vm=native is None) != want: bad += 1; print('MISMATCH weight file', name, load(name, vm=native is None))
+print(f"weight file: {len(expect['weights'])} tensors read as the safetensors library wrote them (32-bit and 16-bit floats)")
+
 # 4. a network trained for 200 steps: the same start, the same data, the same learning rate as PyTorch
 N, H, STEPS, LR = 90, 16, 200, 0.5
 r = random.Random(7); xs, ys = [], []

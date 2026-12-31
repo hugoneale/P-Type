@@ -1447,3 +1447,412 @@ fn tn_adam m:buf lr:i64
     end
   end
 endfn
+
+; ----- reading weight files (the safetensors format) -----
+; A file is: 8 bytes with the length of a header, the header as JSON, then the numbers of every tensor.
+; The header names each tensor: "name":{"dtype":"F32","shape":[2,3],"data_offsets":[0,24]}.
+
+fn tn_js_ws f:buf i:i64 -> i64
+  loop
+    c = ld8 f i
+    k = 0
+    if eq c 32
+      k = 1
+    end
+    if eq c 10
+      k = 1
+    end
+    if eq c 13
+      k = 1
+    end
+    if eq c 9
+      k = 1
+    end
+    if eq k 0
+      break
+    end
+    i = add i 1
+  end
+  ret i
+endfn
+
+; i is just after an opening quote; the result is where the closing quote stands
+fn tn_js_str f:buf i:i64 -> i64
+  loop
+    c = ld8 f i
+    if eq c 34
+      break
+    end
+    if eq c 92
+      i = add i 1
+    end
+    i = add i 1
+  end
+  ret i
+endfn
+
+fn tn_js_digits f:buf i:i64 -> i64
+  loop
+    c = ld8 f i
+    c = sub c 48
+    if uge c 10
+      break
+    end
+    i = add i 1
+  end
+  ret i
+endfn
+
+fn tn_js_int f:buf i:i64 -> i64
+  v = 0
+  loop
+    c = ld8 f i
+    c = sub c 48
+    if uge c 10
+      break
+    end
+    v = mul v 10
+    v = add v c
+    i = add i 1
+  end
+  ret v
+endfn
+
+; the place just after the JSON value that starts at i
+fn tn_js_skip f:buf i:i64 -> i64
+  c = ld8 f i
+  if eq c 34
+    i = add i 1
+    i = call tn_js_str f i
+    i = add i 1
+    ret i
+  end
+  d = 0
+  loop
+    c = ld8 f i
+    if eq c 34
+      i = add i 1
+      i = call tn_js_str f i
+    end
+    if eq c 123
+      d = add d 1
+    end
+    if eq c 91
+      d = add d 1
+    end
+    if eq c 125
+      if eq d 0
+        break
+      end
+      d = sub d 1
+    end
+    if eq c 93
+      if eq d 0
+        break
+      end
+      d = sub d 1
+    end
+    if eq c 44
+      if eq d 0
+        break
+      end
+    end
+    i = add i 1
+    if eq d 0
+      if ne c 44
+        k = 0
+        if eq c 125
+          k = 1
+        end
+        if eq c 93
+          k = 1
+        end
+        if eq c 34
+          k = 1
+        end
+        if eq k 1
+          break
+        end
+      end
+    end
+  end
+  ret i
+endfn
+
+; a 16-bit float as f32
+fn tn_h2f h:i64 -> i64
+  s = shr h 15
+  s = shl s 31
+  e = shr h 10
+  e = and e 31
+  mt = and h 1023
+  if eq e 0
+    v = itof mt
+    v = fmul v 0.000000059604644775390625
+    v = ftof32 v
+    v = or v s
+    ret v
+  end
+  if eq e 31
+    e = 143
+  end
+  e = add e 112
+  e = shl e 23
+  mt = shl mt 13
+  v = or s e
+  v = or v mt
+  ret v
+endfn
+
+; one tensor's entry, starting at its {. Leaves the kind of number in header word 10 (1 = F32, 2 = F16) and the shape
+; in words 11-14, and gives where its numbers start, or -22 when the entry is not one this library reads.
+fn tn_st_entry m:buf f:buf i:i64 -> i64
+  for k 10 15
+    st32 m k 0
+  end
+  b = -1
+  e = -1
+  bad = 0
+  i = add i 1
+  loop
+    i = call tn_js_ws f i
+    c = ld8 f i
+    if eq c 125
+      break
+    end
+    if eq c 44
+      i = add i 1
+    else
+      assert eq c 34
+      ks = add i 1
+      i = call tn_js_str f ks
+      kl = sub i ks
+      k0 = ld8 f ks
+      i = add i 1
+      i = call tn_js_ws f i
+      c = ld8 f i
+      assert eq c 58
+      i = add i 1
+      i = call tn_js_ws f i
+      kind = 0
+      if eq kl 5
+        if eq k0 100
+          kind = 1
+        end
+        if eq k0 115
+          kind = 2
+        end
+      end
+      if eq kl 12
+        if eq k0 100
+          kind = 3
+        end
+      end
+      if eq kind 1
+        q = add i 1
+        c1 = ld8 f q
+        q = add q 1
+        c2 = ld8 f q
+        q = add q 1
+        c3 = ld8 f q
+        q = add q 1
+        c = ld8 f q
+        code = 0
+        if eq c1 70
+          if eq c2 51
+            if eq c3 50
+              code = 1
+            end
+          end
+          if eq c2 49
+            if eq c3 54
+              code = 2
+            end
+          end
+        end
+        if ne c 34
+          code = 0
+        end
+        st32 m 10 code
+      end
+      if eq kind 2
+        q = add i 1
+        n = 0
+        loop
+          q = call tn_js_ws f q
+          c = ld8 f q
+          if eq c 93
+            break
+          end
+          if eq c 44
+            q = add q 1
+          else
+            v = call tn_js_int f q
+            p = call tn_js_digits f q
+            if eq p q
+              bad = 1
+              break
+            end
+            q = p
+            if eq v 0
+              bad = 1
+            end
+            if uge v 0x80000000
+              bad = 1
+            end
+            if uge n 4
+              bad = 1
+            else
+              p = add n 11
+              st32 m p v
+            end
+            n = add n 1
+          end
+        end
+      end
+      if eq kind 3
+        q = add i 1
+        q = call tn_js_ws f q
+        b = call tn_js_int f q
+        q = call tn_js_digits f q
+        q = call tn_js_ws f q
+        c = ld8 f q
+        if ne c 44
+          bad = 1
+        end
+        q = add q 1
+        q = call tn_js_ws f q
+        e = call tn_js_int f q
+      end
+      i = call tn_js_skip f i
+    end
+  end
+  code = ld32 m 10
+  if eq code 0
+    bad = 1
+  end
+  if lt b 0
+    bad = 1
+  end
+  if eq bad 1
+    r = -22
+    ret r
+  end
+  s = ld32 m 11
+  if eq s 0
+    s = 1
+    st32 m 11 1
+  end
+  for k 12 15
+    d = ld32 m k
+    if ne d 0
+      s = mul s d
+    end
+  end
+  s = shl s 1
+  if eq code 1
+    s = shl s 1
+  end
+  e = sub e b
+  if ne e s
+    b = -22
+  end
+  ret b
+endfn
+
+fn tn_st_copy m:buf f:buf off:i64 t:i64
+  s = call tn_f m t 1
+  n = ld32 m 10
+  n = sub 3 n
+  n = shl s n
+  w = slice f off n
+  code = ld32 m 10
+  po = call tn_f m t 6
+  for k 0 s
+    v = 0
+    if eq code 1
+      v = ld32 w k
+    else
+      v = ld16 w k
+      v = call tn_h2f v
+    end
+    p = add po k
+    st32 m p v
+  end
+endfn
+
+; a tensor read from the file f by its name: a new tensor with the file's shape and numbers (32-bit floats, or
+; 16-bit floats widened). Gives -2 when the file has no tensor of that name and -22 when it is of another kind
+; or the entry is damaged.
+fn tn_st_load m:buf f:buf name:buf -> i64
+  n = ld64 f 0
+  ds = add n 8
+  nl = len name
+  r = -2
+  i = call tn_js_ws f 8
+  c = ld8 f i
+  if ne c 123
+    r = -22
+    ret r
+  end
+  i = add i 1
+  loop
+    i = call tn_js_ws f i
+    c = ld8 f i
+    if eq c 125
+      break
+    end
+    if eq c 44
+      i = add i 1
+    else
+      if ne c 34
+        r = -22
+        break
+      end
+      ks = add i 1
+      i = call tn_js_str f ks
+      kl = sub i ks
+      i = add i 1
+      i = call tn_js_ws f i
+      c = ld8 f i
+      if ne c 58
+        r = -22
+        break
+      end
+      i = add i 1
+      i = call tn_js_ws f i
+      same = 0
+      if eq kl nl
+        same = 1
+        for k 0 nl
+          p = add ks k
+          a = ld8 f p
+          b = ld8 name k
+          if ne a b
+            same = 0
+          end
+        end
+      end
+      if eq same 1
+        r = -22
+        c = ld8 f i
+        if eq c 123
+          r = call tn_st_entry m f i
+        end
+        break
+      end
+      i = call tn_js_skip f i
+    end
+  end
+  if lt r 0
+    ret r
+  end
+  d0 = ld32 m 11
+  d1 = ld32 m 12
+  d2 = ld32 m 13
+  d3 = ld32 m 14
+  t = call tn_new m d0 d1 d2 d3
+  r = add r ds
+  call tn_st_copy m f r t
+  ret t
+endfn

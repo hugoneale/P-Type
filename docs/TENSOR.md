@@ -45,6 +45,7 @@ step throw the step's working tensors away and keep the weights.
 | `loss.backward()` | `call tn_backward m loss` | |
 | `opt.zero_grad()`, `SGD.step()` | `tn_zero_grad m`, `tn_sgd m lr` | |
 | `Adam.step()` | `tn_adam m lr` | PyTorch's own settings: 0.9, 0.999, 1e-8 |
+| `safetensors.torch.load_file(f)[name]` | `t = call tn_st_load m f name` | f holds the file's bytes, name the tensor's name; 32-bit floats, and 16-bit floats widened; -2 no such name, -22 another kind |
 | `torch.rand` scaled | `tn_uniform m t lo hi` | |
 
 A wrong shape, a full arena, an element past the end or a class number out of range trap. They never read other memory.
@@ -58,6 +59,7 @@ Measured by `tests/test_tn.py` against PyTorch 2.16 on this processor, single pr
   within half a percent. The same holds for 100 steps of Adam.
 - One transformer block (embedding, attention with a mask, normalisation, a GELU network, cross entropy) gives the same
   loss, output and all 13 gradients as PyTorch.
+- A weight file written by the real safetensors library is read back bit for bit, 16-bit floats included.
 - `exp`, `log`, `tanh` and `erf` are written in P-Type, as the language has only `+ - * /` and the square root. In double
   precision they are within one unit in the last place of the C library for `exp` and `log`.
 - The VM and native x86-64 give the same bits.
@@ -68,5 +70,5 @@ Measured by `tests/test_tn.py` against PyTorch 2.16 on this processor, single pr
   scalar instruction with its own bounds check. Vector operations on floats in the language are what closes most of that.
 - **Where it runs.** The reference toolchain (VM and x86-64). `pc`, which builds NeOS, has no floating point yet, and
   NeOS does not keep floating-point state for its programs yet. Both are needed before this runs inside NeOS.
-- **Not there yet:** convolution, attention over batches and several heads, reading model files, 16-bit and 8-bit numbers,
+- **Not there yet:** convolution, attention over batches and several heads, 8-bit numbers, a tokenizer,
   graphics cards.

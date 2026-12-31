@@ -1,0 +1,250 @@
+; pc: the P-Type compiler, written in P-Type. Reads a program on stdin and writes an x86-64 Linux ELF executable
+; on stdout. It compiles itself:  ./pc < pc.p > pc2 && chmod +x pc2   (see selfhost/README.md)
+; Keyword names as packed little-endian integers (the language has no string literals).
+const K_FN 0x6e66
+const K_ENDFN 0x6e66646e65
+const K_CONST 0x74736e6f63
+const K_STATIC 0x636974617473
+const K_RET 0x746572
+const K_TRAP 0x70617274
+const K_IF 0x6669
+const K_ELSE 0x65736c65
+const K_END 0x646e65
+const K_LOOP 0x706f6f6c
+const K_WHILE 0x656c696877
+const K_FOR 0x726f66
+const K_BREAK 0x6b61657262
+const K_CONT 0x746e6f63
+const K_ASSERT 0x747265737361
+const K_ST8 0x387473
+const K_ST16 0x36317473
+const K_ST32 0x32337473
+const K_ST64 0x34367473
+const K_CALL 0x6c6c6163
+const K_SYSCALL 0x6c6c6163737973
+const K_LD8 0x38646c
+const K_LD16 0x3631646c
+const K_LD32 0x3233646c
+const K_LD64 0x3436646c
+const K_LEN 0x6e656c
+const K_SLICE 0x6563696c73
+const K_I64 0x343669
+const K_BUF 0x667562
+const K_VOID 0x64696f76
+const K_ARROW 0x3e2d
+const K_ASSIGN 0x3d
+const K_ADD 0x646461
+const K_SUB 0x627573
+const K_MUL 0x6c756d
+const K_AND 0x646e61
+const K_OR 0x726f
+const K_XOR 0x726f78
+const K_SHL 0x6c6873
+const K_SHR 0x726873
+const K_SAR 0x726173
+const K_ROTL 0x6c746f72
+const K_ROTR 0x72746f72
+const K_ROTL32 0x32336c746f72
+const K_ROTR32 0x323372746f72
+const K_DIV 0x766964
+const K_REM 0x6d6572
+const K_UDIV 0x76696475
+const K_UREM 0x6d657275
+const K_BSWAP32 0x32337061777362
+const K_BSWAP64 0x34367061777362
+const K_POPCNT 0x746e63706f70
+const K_FADD 0x64646166
+const K_FSUB 0x62757366
+const K_FMUL 0x6c756d66
+const K_FDIV 0x76696466
+const K_FSQRT 0x7472717366
+const K_ITOF 0x666f7469
+const K_FTOI 0x696f7466
+const K_FEQ 0x716566
+const K_FLT 0x746c66
+const K_FLE 0x656c66
+const K_F32ADD 0x646461323366
+const K_F32SUB 0x627573323366
+const K_F32MUL 0x6c756d323366
+const K_F32DIV 0x766964323366
+const K_F32SQRT 0x74727173323366
+const K_FTOF32 0x3233666f7466
+const K_F32TOF 0x666f74323366
+const K_EQ 0x7165
+const K_NE 0x656e
+const K_LT 0x746c
+const K_LE 0x656c
+const K_GT 0x7467
+const K_GE 0x6567
+const K_ULT 0x746c75
+const K_ULE 0x656c75
+const K_UGT 0x746775
+const K_UGE 0x656775
+const K_MAIN 0x6e69616d
+const K_OS 0x736f
+const K_MMIO 0x6f696d6d
+const K_INB 0x626e69
+const K_INW 0x776e69
+const K_INL 0x6c6e69
+const K_OUTB 0x6274756f
+const K_OUTW 0x7774756f
+const K_OUTL 0x6c74756f
+const K_RDTSC 0x6373746472
+const K_CLI 0x696c63
+const K_STI 0x697473
+const K_HLT 0x746c68
+const K_PAUSE 0x6573756170
+const K_FENCE 0x65636e6566
+const K_HW 0x7768
+const K_TARGET 0x746567726174
+const K_BARE 0x65726162
+const K_IMPORT 0x74726f706d69
+; kernel hardware forms (P-Type 1.1)
+const K_ISR 0x727369
+const K_ESR 0x727365
+const K_CR0 0x307263
+const K_CR2 0x327263
+const K_CR3 0x337263
+const K_CR4 0x347263
+const K_SETCR0 0x307263746573
+const K_SETCR3 0x337263746573
+const K_SETCR4 0x347263746573
+const K_RDMSR 0x72736d6472
+const K_WRMSR 0x72736d7277
+const K_CPUID 0x6469757063
+const K_FNADDR 0x726464616e66
+const K_ADDR 0x72646461
+const K_PHYS 0x73796870
+const K_IFRAME 0x656d61726669
+const K_LIDT 0x7464696c
+const K_LGDT 0x7464676c
+const K_LTR 0x72746c
+const K_INVLPG 0x67706c766e69
+const K_INT3 0x33746e69
+const K_INT 0x746e69
+const K_RFLAGS 0x7367616c6672
+const K_MBINFO 0x6f666e69626d
+const K_MBMAGIC 0x636967616d626d
+const K_DATAEND 0x646e6561746164
+; atomics (P-Type 1.2) and the user-mode target
+const K_ALOAD 0x64616f6c61
+const K_ASTORE 0x65726f747361
+const K_AADD 0x64646161
+const K_AXCHG 0x6768637861
+const K_ACAS 0x73616361
+const K_USER 0x72657375
+const K_MAP 0x70616d
+; ---------------------------------------------------------------- layout
+const CODEVA 0x400000
+const DATAVA 0x10000000
+const HDR 176
+; target user: a flat image loaded at UBASE, statics 1 MiB above it, 56 KiB of the 64 KiB user stack usable
+const UBASE 0x8000000000
+const UDATA 0x8000100000
+const USTK 0xe000
+; scalar cells in V
+const VSRCLEN 0
+const VPOS 1
+const VLINE 2
+const VNTOK 3
+const VCODE 4
+const VNFN 5
+const VNCON 6
+const VNSTA 7
+const VNLOC 8
+const VNSLOT 9
+const VNBLK 10
+const VNBRK 11
+const VNCFX 12
+const VCURFN 13
+const VDATA 14
+const VLAST 15
+const VFRAME 16
+const VINFN 17
+const VNCAP 18
+const VBARE 19
+const VCBASE 20
+const VDBASE 21
+const VUSER 22
+; register allocation: callee-saved registers in use, candidate rows, pending traps, the last address (base, index, disp), 1 while the
+; function makes no calls, value of the last classified operand
+const VUMASK 23
+const VNCAND 24
+const VNTRP 25
+const VBAS 26
+const VIDX 27
+const VDSP 28
+const VLEAF 29
+const VOV 30
+; inlining: the instance being looked at or compiled (0 the function itself), instances so far, time (one a line) for live ranges,
+; loops, ifs and block kinds around a line, first local a name may mean, depth, where `ret` puts its value, code position after a
+; last `ret`, pending jumps to the end, blocks and largest frame at the start
+const VCI 31
+const VINST 32
+const VTIME 33
+const VLOOPS 34
+const VIFS 35
+const VKINDS 36
+const VFLOOR 37
+const VLVL 38
+const VRETD 39
+const VRETAT 40
+const VNIRT 41
+const VBLK0 42
+const VMAXS 43
+; a last self call turned into a loop (see `acclook`): how far the pattern is, its operation, line and variable token of the call, the
+; result's name, the running value's name and slot, the token that is added, where the loop starts
+const VASTA 44
+const VAOP 45
+const VALN 46
+const VAYO 47
+const VAYN 48
+const VARO 49
+const VARN 50
+const VANO 51
+const VANN 52
+const VASL 53
+const VATK 54
+const VATOP 55
+; `ret` lines of the function so far
+const VARETS 56
+; calls seen by `prescan` (their times are in CALLT; more than 4096 counts as a call on every line)
+const VNCALL 57
+; the file descriptor the map of functions goes to (`map N`), 0 for none
+const VMAPFD 60
+; a function of at most INLMAX statements (a call counts as three) is compiled into the loops that call it, up to three deep; outside
+; loops only one of INLMIN statements, where a copy is about as long as a call
+const INLMAX 24
+const INLMIN 8
+; capacities: 16 MiB of source, 16 MiB of code (a bare image may fill 15 of them), 8000 functions, 16000 constants, 2000 statics, 64000 call sites
+static SRC 16777216
+static OUT 16777216
+static V 1024
+static FBN 8192
+static VFX 65536
+static DEAD 65536
+static TOK 256
+static FNT 786432
+static CON 262144
+static STA 65536
+static LOC 32768
+static BLK 32768
+static BRK 262144
+static CFX 1048576
+static CAP 1024
+static NUMB 64
+static MKIND 2048
+; register candidates of the current function, 32 words a name (see `prescan`); 4 words a slot: register + 1, shifted-length registers,
+; constant flag, constant value; code positions of the function's out-of-line traps
+static CAND 524288
+; the parameters' names of every function (offset and length, six a function), pending inline jumps, saved inline arguments, chosen registers
+static PAR 768000
+static IRT 65536
+static IAR 2048
+static PICK 196608
+static SLT 131072
+static TRP 131072
+static CALLT 32768
+static EPAR 256
+static MAPB 65536
+

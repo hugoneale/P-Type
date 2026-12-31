@@ -137,6 +137,34 @@ def torch_xent():
 want = wanted('xent', torch_xent)
 check('cross entropy', got[0], want[0]); check('cross entropy grad', got[1], want[1])
 
+# 3b. softmax and embeddings
+def soft(vm):
+    A = Arena(vm=vm); va = rnd((2, 3, 4), -3, 3, 5); vw = rnd((24,), -1, 1, 6)
+    a = A.tensor(va, (2, 3, 4)); A('tn_param', a); o = A('tn_softmax', a)
+    l = A('tn_sum', A('tn_mul', o, A.tensor(vw, (2, 3, 4)))); A('tn_backward', l)
+    return [A.read(o), A.read(a, True)], (va, vw)
+got, (va, vw) = soft(native is None)
+def torch_soft():
+    a = torch.tensor(va).reshape(2, 3, 4).requires_grad_(); o = torch.softmax(a, dim=-1)
+    (o * torch.tensor(vw).reshape(2, 3, 4)).sum().backward(); return [o.detach().flatten().tolist(), a.grad.flatten().tolist()]
+want = wanted('softmax', torch_soft)
+check('softmax', got[0], want[0]); check('softmax grad', got[1], want[1])
+def emb(vm):
+    A = Arena(vm=vm); vt = rnd((7, 3), -2, 2, 8); ix = [6, 0, 3, 3, 1]; vw = rnd((15,), -1, 1, 9)
+    w = A.tensor(vt, (7, 3)); A('tn_param', w); o = A('tn_embed', w, A.tensor(ix, (5,), ints=True))
+    l = A('tn_sum', A('tn_mul', o, A.tensor(vw, (5, 3)))); A('tn_backward', l)
+    return [A.read(o), A.read(w, True)], (vt, ix, vw)
+got, (vt, ix, vw) = emb(native is None)
+def torch_emb():
+    w = torch.tensor(vt).reshape(7, 3).requires_grad_(); o = torch.nn.functional.embedding(torch.tensor(ix), w)
+    (o * torch.tensor(vw).reshape(5, 3)).sum().backward(); return [o.detach().flatten().tolist(), w.grad.flatten().tolist()]
+want = wanted('embed', torch_emb)
+check('embedding', got[0], want[0]); check('embedding grad', got[1], want[1])
+if native:
+    for nm, f in (('softmax', soft), ('embedding', emb)):
+        checks += 1
+        if f(True)[0] != f(False)[0]: bad += 1; print('VM and native differ:', nm)
+
 # 4. a network trained for 200 steps: the same start, the same data, the same learning rate as PyTorch
 N, H, STEPS, LR = 90, 16, 200, 0.5
 r = random.Random(7); xs, ys = [], []
@@ -169,6 +197,26 @@ if native:
     print(f'training: loss {got[0][0]:.4f} -> {got[0][1]:.4f} in {STEPS} steps ({secs * 1000:.0f} ms); PyTorch {want[0][0]:.4f} -> {want[0][1]:.4f}')
     checks += 1
     if not got[0][1] < 0.5 * got[0][0]: bad += 1; print('MISMATCH: the network did not learn')
+    # the same network with Adam
+    def adam():
+        A = Arena(size=1 << 18)
+        A.tensor(xs, (N, 2)); A.tensor(ys, (N,), ints=True)
+        ps = [A.tensor(w1, (2, H)), A.tensor(b1, (H,)), A.tensor(w2, (H, 3)), A.tensor(b2, (3,))]
+        for p in ps: A('tn_param', p)
+        A('tn_mark')
+        return [[b2f(A('mlp_adam', 100, f2b(0.01)))]] + [A.read(p) for p in ps]
+    def torch_adam():
+        x = torch.tensor(xs).reshape(N, 2); y = torch.tensor(ys)
+        ps = [torch.tensor(v).reshape(s).requires_grad_() for v, s in ((w1, (2, H)), (b1, (H,)), (w2, (H, 3)), (b2, (3,)))]
+        opt = torch.optim.Adam(ps, lr=0.01)
+        for _ in range(100):
+            loss = torch.nn.functional.cross_entropy(torch.tanh(x @ ps[0] + ps[1]) @ ps[2] + ps[3], y)
+            opt.zero_grad(); loss.backward(); opt.step()
+        return [[loss.item()]] + [p.detach().flatten().tolist() for p in ps]
+    ag = adam(); aw = wanted('adam', torch_adam)
+    check('Adam: loss after 100 steps', ag[0], aw[0], rtol=2e-3)
+    for i, nm in enumerate(('w1', 'b1', 'w2', 'b2')): check(f'Adam: {nm} after 100 steps', ag[i + 1], aw[i + 1], rtol=5e-3, atol=5e-4)
+    print(f'Adam: loss {ag[0][0]:.4f} after 100 steps; PyTorch {aw[0][0]:.4f}')
     vmgot, _ = train(True, 3); ngot, _ = train(False, 3); checks += 1
     if vmgot != ngot: bad += 1; print('VM and native differ after 3 training steps')
 
@@ -184,6 +232,7 @@ def full(A):
 def no_grad(A): A('tn_backward', A('tn_sum', A.tensor(rnd((3,)), (3,))))
 for nm, b in (('add shapes', shape_trap('tn_add', (3, 4), (3,))), ('matmul shapes', shape_trap('tn_matmul', (3, 4), (3, 4))), ('arena full', full),
               ('backward without a weight', no_grad), ('element past the end', lambda A: A('tn_get', A.tensor(rnd((3,)), (3,)), 3)),
+              ('embedding row out of range', lambda A: A('tn_embed', A.tensor(rnd((4, 2)), (4, 2)), A.tensor([4], (1,), ints=True))),
               ('class out of range', lambda A: A('tn_xent', A.tensor(rnd((2, 3)), (2, 3)), A.tensor([1, 3], (2,), ints=True)))):
     checks += 1
     if not traps(b): bad += 1; print('NO TRAP:', nm)

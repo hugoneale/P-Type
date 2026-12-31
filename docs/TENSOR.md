@@ -38,9 +38,12 @@ step throw the step's working tensors away and keep the weights.
 | `a.t()` | `tn_t` | |
 | `relu tanh sigmoid exp log` | `tn_relu tn_tanh tn_sigmoid tn_exp tn_log` | |
 | `a.sum()`, `a.mean()` | `tn_sum`, `tn_mean` | over every element |
+| `torch.softmax(a, dim=-1)` | `tn_softmax m a` | over the last dimension |
+| `F.embedding(idx, w)` | `tn_embed m w idx` | idx holds row numbers as integers |
 | `F.cross_entropy(a, y)` | `tn_xent m a y` | y holds class numbers as integers |
 | `loss.backward()` | `call tn_backward m loss` | |
 | `opt.zero_grad()`, `SGD.step()` | `tn_zero_grad m`, `tn_sgd m lr` | |
+| `Adam.step()` | `tn_adam m lr` | PyTorch's own settings: 0.9, 0.999, 1e-8 |
 | `torch.rand` scaled | `tn_uniform m t lo hi` | |
 
 A wrong shape, a full arena, an element past the end or a class number out of range trap. They never read other memory.
@@ -49,9 +52,9 @@ A wrong shape, a full arena, an element past the end or a class number out of ra
 
 Measured by `tests/test_tn.py` against PyTorch 2.16 on this processor, single precision:
 
-- Values and gradients of all 20 operation cases agree to 2 parts in 100,000 or better.
+- Values and gradients of all 20 operation cases, softmax and embeddings agree to 2 parts in 100,000 or better.
 - A two-layer network trained for 200 steps from the same start ends at the same loss (0.0230) and the same weights to
-  within half a percent.
+  within half a percent. The same holds for 100 steps of Adam.
 - `exp`, `log` and `tanh` are written in P-Type, as the language has only `+ - * /` and the square root. In double
   precision they are within one unit in the last place of the C library for `exp` and `log`.
 - The VM and native x86-64 give the same bits.
@@ -62,5 +65,5 @@ Measured by `tests/test_tn.py` against PyTorch 2.16 on this processor, single pr
   scalar instruction with its own bounds check. Vector operations on floats in the language are what closes most of that.
 - **Where it runs.** The reference toolchain (VM and x86-64). `pc`, which builds NeOS, has no floating point yet, and
   NeOS does not keep floating-point state for its programs yet. Both are needed before this runs inside NeOS.
-- **Not there yet:** convolution, attention and normalisation layers, Adam, reading model files, 16-bit and 8-bit numbers,
+- **Not there yet:** convolution, attention and normalisation layers, reading model files, 16-bit and 8-bit numbers,
   graphics cards.

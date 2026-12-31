@@ -6,9 +6,9 @@
 ;
 ; The arena is 32-bit words:
 ;   words 0-15  header: 0 magic, 1 tensors in use, 2 next free word, 3 most tensors, 4 mark (tensors),
-;               5 mark (free word), 6 words in all, 7 random state, 8 device (0 = the processor)
+;               5 mark (free word), 6 words in all, 7 random state, 8 device (0 = the processor), 9 Adam steps taken
 ;   then 16 words a tensor: 0 op, 1 elements, 2-5 shape (0 = no such dimension), 6 data, 7 gradient
-;               (0 = none), 8 first input, 9 second input, 10 spare, 11 needs a gradient
+;               (0 = none), 8 first input, 9 second input, 10 Adam's two averages (weights only), 11 needs a gradient
 ;   then the numbers themselves, f32.
 ;
 ; Each operation makes a new tensor and remembers what it was made from. tn_backward walks that list
@@ -28,6 +28,8 @@ const TN_SUM 10
 const TN_MEAN 11
 const TN_XENT 12
 const TN_T 13
+const TN_SOFTMAX 14
+const TN_EMBED 15
 
 ; ----- numbers: exp, log and tanh in f64, as the language has only + - * / and square root -----
 
@@ -341,6 +343,9 @@ fn tn_param m:buf t:i64
     g = call tn_alloc m s
     call tn_put m t 7 g
     call tn_put m t 11 1
+    s = shl s 1
+    g = call tn_alloc m s
+    call tn_put m t 10 g
   end
 endfn
 
@@ -958,6 +963,142 @@ fn tn_xent_back m:buf t:i64
   end
 endfn
 
+; softmax over the last dimension, as torch.softmax(a, dim=-1)
+fn tn_softmax m:buf a:i64 -> i64
+  s = call tn_f m a 1
+  n = call tn_ndim m a
+  n = sub n 1
+  c = call tn_dim m a n
+  req = call tn_f m a 11
+  t = call tn_node m TN_SOFTMAX s req
+  call tn_same_shape m t a
+  call tn_put m t 8 a
+  pa = call tn_f m a 6
+  po = call tn_f m t 6
+  i = 0
+  while ult i s
+    p = add pa i
+    l = call tn_lse m p c
+    for j 0 c
+      k = add p j
+      x = ld32 m k
+      x = f32tof x
+      x = fsub x l
+      x = call tn_exp64 x
+      x = ftof32 x
+      k = add po i
+      k = add k j
+      st32 m k x
+    end
+    i = add i c
+  end
+  ret t
+endfn
+
+fn tn_softmax_back m:buf t:i64
+  a = call tn_f m t 8
+  ga = call tn_f m a 7
+  if ne ga 0
+    s = call tn_f m t 1
+    n = call tn_ndim m t
+    n = sub n 1
+    c = call tn_dim m t n
+    g = call tn_f m t 7
+    po = call tn_f m t 6
+    i = 0
+    while ult i s
+      d = 0.0
+      for j 0 c
+        k = add i j
+        q = add g k
+        gv = ld32 m q
+        gv = f32tof gv
+        q = add po k
+        o = ld32 m q
+        o = f32tof o
+        gv = fmul gv o
+        d = fadd d gv
+      end
+      for j 0 c
+        k = add i j
+        q = add g k
+        gv = ld32 m q
+        gv = f32tof gv
+        gv = fsub gv d
+        q = add po k
+        o = ld32 m q
+        o = f32tof o
+        gv = fmul gv o
+        gv = ftof32 gv
+        q = add ga k
+        v = ld32 m q
+        v = f32add v gv
+        st32 m q v
+      end
+      i = add i c
+    end
+  end
+endfn
+
+; rows of the table w picked by number, as torch.nn.functional.embedding(idx, w): w is (words x width),
+; idx holds row numbers as plain integers, and the result is (numbers in idx x width)
+fn tn_embed m:buf w:i64 idx:i64 -> i64
+  n = call tn_ndim m w
+  assert eq n 2
+  rows = call tn_f m w 2
+  d = call tn_f m w 3
+  n = call tn_f m idx 1
+  req = call tn_f m w 11
+  s = mul n d
+  t = call tn_node m TN_EMBED s req
+  call tn_shape m t n d
+  call tn_put m t 8 w
+  call tn_put m t 9 idx
+  pw = call tn_f m w 6
+  pi = call tn_f m idx 6
+  po = call tn_f m t 6
+  for i 0 n
+    k = add pi i
+    r = ld32 m k
+    assert ult r rows
+    r = mul r d
+    r = add r pw
+    for j 0 d
+      k = add r j
+      x = ld32 m k
+      st32 m po x
+      po = add po 1
+    end
+  end
+  ret t
+endfn
+
+fn tn_embed_back m:buf t:i64
+  w = call tn_f m t 8
+  idx = call tn_f m t 9
+  gw = call tn_f m w 7
+  if ne gw 0
+    d = call tn_f m w 3
+    n = call tn_f m idx 1
+    pi = call tn_f m idx 6
+    g = call tn_f m t 7
+    for i 0 n
+      k = add pi i
+      r = ld32 m k
+      r = mul r d
+      r = add r gw
+      for j 0 d
+        gv = ld32 m g
+        g = add g 1
+        k = add r j
+        v = ld32 m k
+        v = f32add v gv
+        st32 m k v
+      end
+    end
+  end
+endfn
+
 ; ----- gradients and learning -----
 
 ; like loss.backward(): fills the gradient of everything the loss was made from. The loss has one element.
@@ -995,6 +1136,12 @@ fn tn_backward m:buf loss:i64
         end
         if eq op TN_T
           call tn_t_back m i
+        end
+        if eq op TN_SOFTMAX
+          call tn_softmax_back m i
+        end
+        if eq op TN_EMBED
+          call tn_embed_back m i
         end
       end
     end
@@ -1040,6 +1187,69 @@ fn tn_sgd m:buf lr:i64
           k = add d i
           v = ld32 m k
           v = f32sub v gv
+          st32 m k v
+        end
+      end
+    end
+  end
+endfn
+
+; like torch.optim.Adam(lr).step() with PyTorch's own settings (0.9, 0.999, 1e-8); lr is f32
+fn tn_adam m:buf lr:i64
+  n = ld32 m 1
+  st = ld32 m 9
+  st = add st 1
+  st32 m 9 st
+  c1 = 1.0
+  c2 = 1.0
+  for i 0 st
+    c1 = fmul c1 0.9
+    c2 = fmul c2 0.999
+  end
+  c1 = fsub 1.0 c1
+  c2 = fsub 1.0 c2
+  c2 = fsqrt c2
+  lr = f32tof lr
+  lr = fdiv lr c1
+  for t 0 n
+    op = call tn_f m t 0
+    g = call tn_f m t 7
+    av = call tn_f m t 10
+    if eq op 0
+      if ne av 0
+        s = call tn_f m t 1
+        d = call tn_f m t 6
+        for i 0 s
+          k = add g i
+          gv = ld32 m k
+          gv = f32tof gv
+          k = add av i
+          a = ld32 m k
+          a = f32tof a
+          a = fmul a 0.9
+          x = fmul gv 0.1
+          a = fadd a x
+          x = ftof32 a
+          st32 m k x
+          k = add k s
+          b = ld32 m k
+          b = f32tof b
+          b = fmul b 0.999
+          x = fmul gv gv
+          x = fmul x 0.001
+          b = fadd b x
+          x = ftof32 b
+          st32 m k x
+          b = fsqrt b
+          b = fdiv b c2
+          b = fadd b 0.00000001
+          a = fdiv a b
+          a = fmul a lr
+          k = add d i
+          v = ld32 m k
+          v = f32tof v
+          v = fsub v a
+          v = ftof32 v
           st32 m k v
         end
       end

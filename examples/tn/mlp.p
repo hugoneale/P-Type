@@ -27,3 +27,22 @@ fn mlp_train m:buf steps:i64 lr:i64 -> i64
   end
   ret v
 endfn
+
+; the same step with Adam in place of plain gradient descent
+fn mlp_adam m:buf steps:i64 lr:i64 -> i64
+  v = 0
+  for i 0 steps
+    call tn_reset m
+    call tn_zero_grad m
+    h = call tn_matmul m 0 2
+    h = call tn_add m h 3
+    h = call tn_tanh m h
+    o = call tn_matmul m h 4
+    o = call tn_add m o 5
+    l = call tn_xent m o 1
+    call tn_backward m l
+    call tn_adam m lr
+    v = call tn_get m l 0
+  end
+  ret v
+endfn

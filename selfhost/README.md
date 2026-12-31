@@ -156,6 +156,7 @@ writes them into `pc.p` and into this table.
 | 105 | words left over after an expression |
 | 106 | a float literal pc cannot read, or one of over 800 digits |
 | 107 | a vector operation with the wrong number of buffers or values |
+| 108 | this name was set inside a block that has ended: set it before the block |
 <!-- errors-end -->
 That section of `pc.p` is itself written in the compact form.
 

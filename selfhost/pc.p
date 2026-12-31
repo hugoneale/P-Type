@@ -222,6 +222,7 @@ static OUT 16777216
 static V 1024
 static FBN 8192
 static VFX 65536
+static DEAD 65536
 static TOK 256
 static FNT 786432
 static CON 262144
@@ -271,6 +272,7 @@ const VLNT 71
 const VLAP 72
 const VLWN 73
 const VNVFX 74
+const VNDEAD 75
 static RAW 16777216
 static LMAP 16777216
 static LS 262144
@@ -2968,6 +2970,18 @@ fn errtext e:i64 !os
     call errw 0x7620726f20737265
     call errw 0x7365756c61
   end
+  if eq e 108
+    ; this name was set inside a block that has ended: set it before the block
+    call errw 0x6d616e2073696874
+    call errw 0x6573207361772065
+    call errw 0x656469736e692074
+    call errw 0x6b636f6c62206120
+    call errw 0x6168207461687420
+    call errw 0x3a6465646e652073
+    call errw 0x2074692074657320
+    call errw 0x742065726f666562
+    call errw 0x6b636f6c62206568
+  end
 endfn
 ; errors-end
 
@@ -3325,7 +3339,7 @@ fn cval i:i64 -> i64 !os
   else
     j = call findcon i
     if lt j 0
-      call die 4
+      call noname i 4
     end
     c = static CON
     b = mul j 3
@@ -3414,6 +3428,43 @@ fn capbit pv:i64 -> i64 !os
 endfn
 
 ; ---------------------------------------------------------------- locals: [name off, name len, slot, type]
+; the names nl .. VNLOC - 1 end here with their block. They are remembered, so that a later use can be told why it fails.
+; Not inside a function compiled in place: its names are not the ones the caller wrote.
+fn bury nl
+  l = static LOC
+  g = static DEAD
+  k = vget(VNDEAD)
+  e = vget(VNLOC)
+  if vget(VFLOOR) != 0
+    ret
+  end
+  j = nl
+  while j < e
+    if k < 4096
+      g.u64[k * 2] = l.u64[j * 4]
+      g.u64[k * 2 + 1] = l.u64[j * 4 + 1]
+      k += 1
+    end
+    j += 1
+  end
+  vset(VNDEAD, k)
+endfn
+
+; error e for the unknown name at token i; error 108 when the name was set in a block of this function that has ended
+fn noname i e !os
+  g = static DEAD
+  a = tstart(i)
+  n = tlen(i)
+  k = vget(VNDEAD)
+  while k > 0
+    k -= 1
+    if same(a, n, g.u64[k * 2], g.u64[k * 2 + 1]) != 0
+      die(108)
+    end
+  end
+  die(e)
+endfn
+
 fn findloc i:i64 -> i64
   l = static LOC
   a = call tstart i
@@ -3502,7 +3553,7 @@ endfn
 fn bufslot i:i64 -> i64 !os
   j = call findloc i
   if lt j 0
-    call die 8
+    call noname i 8
   end
   t = call lget j 3
   if eq t 0
@@ -4697,6 +4748,7 @@ fn beginfn !os
   call vset VCURFN fi
   h = call here
   call fset fi 2 h
+  call vset VNDEAD 0
   fk = call fget fi 8
   call prescan
   call pickregs fk
@@ -9166,6 +9218,7 @@ fn blockend !os
       end
     end
     nl = call bget k 1
+    call bury nl
     call vset VNLOC nl
     top = call bget k 5
     if eq top 0
@@ -9189,6 +9242,7 @@ fn blockend !os
     call patchbrk k h
   end
   nl = call bget k 1
+  call bury nl
   call vset VNLOC nl
   ns = call bget k 12
   call vset VNSLOT ns

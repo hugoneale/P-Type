@@ -18,6 +18,8 @@
   constant`, followed by the line itself as it was written. Errors about the whole program (no `main`, too large) name no line. The
   words for all 82 errors live in `selfhost/errors.txt`, which had never been written down; `tools/gen_pcerr.py` writes them into
   `pc.p` and into the table in `selfhost/README.md`, and refuses an error that has no words. The seed grows by 7 KB.
+  A name first set inside an `if` or a loop and used after it, the mistake NeOS's notes name as the one that cost most time, is now
+  error 108, "this name was set inside a block that has ended: set it before the block", in place of the unknown-name error.
 - **`pc` reads compact P-Type itself (the first piece of Prism).** `x = a + b * c`, `s.u32[i] += 1`, `f(x, y)`, `if a < b`, `while`,
   `if COND break`, `ret a + b` and untyped parameters no longer need `p op` and Python between a source file and its image. A new
   stage before pass 1 lowers such lines by the rules of the reference front end and leaves core lines alone: the NeOS image is byte for

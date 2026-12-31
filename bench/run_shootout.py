@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Every language on the same six kernels, plus memory, start-up, size and what happens on four mistakes.
   sh bench/build.sh /tmp/sb && python3 bench/run_shootout.py /tmp/sb [rounds] [slow rounds]
-Rounds are interleaved: each one runs every language once per kernel, so all of them face the same machine load. The best time counts.
+Rounds are interleaved: each one runs every language once per kernel, so all of them face the same machine load. The middle time counts,
+because on a shared machine one lucky round can be 15 % faster than the rest.
 Python takes minutes, so it gets fewer rounds (default 2). Checksums must be identical. Writes bench/results.json."""
-import json, os, platform, re, signal, subprocess, sys, time
+import json, os, platform, re, signal, statistics, subprocess, sys, time
 B = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else '/tmp/shootout-build')
 ROUNDS = int(sys.argv[2]) if len(sys.argv) > 2 else 9
 SLOW = int(sys.argv[3]) if len(sys.argv) > 3 else 2
@@ -30,7 +31,7 @@ def run(lang, args, timeout=600):
     p = subprocess.Popen([f'{B}/launch'] + cmd(lang, args), cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=fd3, close_fds=False)
     os.close(w); out, err = p.communicate(timeout=timeout); kb, us, st = map(int, os.read(r, 99).split()); os.close(r)
     return out.decode(errors='replace'), err.decode(errors='replace'), kb / 1024, us / 1000, st
-R = {l: {k: dict(ms=1e12, mb=1e12) for k in KERNELS} for l in LANG}; sums = {}
+R = {l: {k: dict(ms=0, best=0, mb=1e12) for k in KERNELS} for l in LANG}; sums = {}; T = {(l, k): [] for l in LANG for k in KERNELS}
 t0 = time.time()
 for rnd in range(ROUNDS):
     for k in KERNELS:
@@ -39,8 +40,9 @@ for rnd in range(ROUNDS):
             out, err, mb, _, _ = run(l, [k]); m = re.search(r'RESULT (\d+) ([\d.]+)', out)
             if not m: sys.exit(f'no result: {l} {k} {out[:200]} {err[:300]}')
             if sums.setdefault(k, m.group(1)) != m.group(1): sys.exit(f'{l} {k}: checksum {m.group(1)}, expected {sums[k]}')
-            c = R[l][k]; c['ms'] = min(c['ms'], float(m.group(2))); c['mb'] = min(c['mb'], round(mb, 2))
+            c = R[l][k]; T[l, k].append(float(m.group(2))); c['mb'] = min(c['mb'], round(mb, 2))
     print(f'round {rnd + 1}/{ROUNDS}  {time.time() - t0:.0f} s', flush=True)
+for (l, k), t in T.items(): R[l][k]['ms'] = round(statistics.median(t), 1); R[l][k]['best'] = min(t)
 for l in LANG:
     if 'build' in l: continue
     s = [run(l, []) for _ in range(20)]

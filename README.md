@@ -2,7 +2,7 @@
 
 <p align="center">
 <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-1.1.0-0B84AE?style=flat-square&labelColor=30363D" alt="release 1.1.0"></a>
-<a href="tests/run_all.sh"><img src="https://img.shields.io/badge/test_suites-23-147A4B?style=flat-square&labelColor=30363D" alt="23 test suites"></a>
+<a href="tests/run_all.sh"><img src="https://img.shields.io/badge/test_suites-25-147A4B?style=flat-square&labelColor=30363D" alt="25 test suites"></a>
 <img src="https://img.shields.io/badge/targets-x86--64_%C2%B7_AArch64_%C2%B7_RISC--V_%C2%B7_bare_metal-4A5568?style=flat-square&labelColor=30363D" alt="targets: x86-64, AArch64, RISC-V and bare metal">
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-4A5568?style=flat-square&labelColor=30363D" alt="MIT licence"></a>
 </p>
@@ -35,14 +35,14 @@ endfn
 
 | | P-Type | in context |
 |---|---|---|
-| **Memory at rest** | 0.5 MB | C 1.3, Go 1.9, Python 12, Java 39 |
-| **Program size** | 9 KB, stands alone | the same in static C is 711 KB, in Go 1.5 MB |
-| **Start-up** | 0.2 ms | C 0.9, Python 14, Java 38 |
+| **Memory at rest** | 0.6 MB | C 1.2, Go 1.9, Python 12, Java 39 |
+| **Program size** | 8 KB, stands alone | the same in static C is 711 KB, in Go 1.5 MB |
+| **Start-up** | 0.2 ms | C 1.1, Python 18, Java 34 |
 | **Tokens to write it** | 157 a task | 16 % fewer than C. Python (135) and Go (154) need fewer |
 | **Tokens to read an error** | 22 with `--report min` | Go 19, C# 29, rustc 43, gcc 53, each in its shortest setting. In full, P-Type prints 103 |
-| **Speed** | 1.49× the time of C | 1.52× with the reference compiler. C, C++, Rust, Go and Java are faster |
+| **Speed** | 1.37× the time of C | 1.55× with the reference compiler. C, C++ and Rust are faster, Go (1.38×) and Java (1.40×) are level |
 
-**P-Type does not beat C on speed.** It is level with C on hashing (1.00×) and is furthest behind on deep recursion (2.53×). Every chart, the
+**P-Type does not beat C on speed.** It comes closest on hashing (1.05×) and is furthest behind on deep recursion (2.01×). Every chart, the
 method and the raw numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Install
@@ -156,7 +156,7 @@ a model in aP link together with no glue. Pick one to see what it does.
 - **Nothing undefined.** Out-of-bounds access, division by zero and stack exhaustion trap. Arithmetic wraps.
 - **Capabilities.** `!os`, `!hw` and `!thread` are declared, and a caller must hold every capability of its callees.
 - **Typed hardware and tensors.** sP refuses a write to a read-only register at compile time; aP traps on a mismatched matrix shape.
-- **Tested hard.** 23 suites, differential tests between the VM and the native back ends, and a stress run with
+- **Tested hard.** 25 suites, differential tests between the VM and the native back ends, and a stress run with
   millions of hostile inputs. See [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Self-hosting
@@ -169,7 +169,7 @@ qemu-system-x86_64 -kernel hello.bin
 ```
 
 [`selfhost/pc.p`](selfhost/) turns core P-Type straight into x86-64 machine code: a Linux program, or a kernel that
-builds its own page tables and enters long mode. It is 97 KB, and there is no C, assembler, linker or Python in its
+builds its own page tables and enters long mode. It is 91 KB, and there is no C, assembler, linker or Python in its
 path. The Python reference toolchain produces the same compiler, byte for byte, so each checks the other.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/charts/progress-dark.png"><img src="docs/look/charts/progress-light.png" alt="The self-hosted compiler since 22 December, relative to C" width="100%"></picture>
@@ -181,7 +181,7 @@ path. The Python reference toolchain produces the same compiler, byte for byte, 
 | Written in | P-Type | Python |
 | Reads | core P-Type | everything: the compact form, structs, modules and every sister |
 | Targets | x86-64 Linux, bare metal, NeOS programs | x86-64, AArch64, RISC-V, portable |
-| Speed of its output | 1.49× the time of C | 1.52× the time of C |
+| Speed of its output | 1.37× the time of C | 1.55× the time of C |
 | Used for | NeOS | development, tests, other processors |
 
 `bin/p op FILE` turns the compact form into core P-Type, so `pc` can build it. That is how the P-Type results above were made.

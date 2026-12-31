@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The self-hosted compiler against an earlier version of itself, and C. Same kernels, one interleaved session.
+"""The self-hosted compiler against an earlier version of itself, and C. Same kernels, one interleaved session, the middle time of each.
   python3 tools/bench_pc_history.py [commit] [runs]      default: 965b03d (22 December 2026) and 7. Writes bench/pc_history.json"""
-import json, math, os, re, subprocess, sys, tempfile, time
+import json, math, os, re, statistics, subprocess, sys, tempfile, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); T = tempfile.mkdtemp()
 OLD = sys.argv[1] if len(sys.argv) > 1 else '965b03d'; RUNS = int(sys.argv[2]) if len(sys.argv) > 2 else 7
 subprocess.run(['gcc', '-O2', '-o', f'{T}/c', f'{ROOT}/bench/c/bench.c'], check=True)
@@ -17,12 +17,12 @@ for i, name in enumerate(KS):
     prog = {'C': [f'{T}/c', name]}
     for tag, pc in (('before', f'{T}/pcold'), ('after', f'{ROOT}/bootstrap/pc-x86_64')):
         open(f'{T}/{tag}', 'wb').write(subprocess.run([pc], input=core, capture_output=True, check=True).stdout); os.chmod(f'{T}/{tag}', 0o755); prog[tag] = [f'{T}/{tag}']
-    best, sums = {}, set()
+    times, sums = {t: [] for t in prog}, set()
     for _ in range(RUNS):
         for t, cmd in prog.items():
-            o = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.split(); sums.add(o[1]); best[t] = min(best.get(t, 1e9), float(o[2]))
+            o = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.split(); sums.add(o[1]); times[t].append(float(o[2]))
     assert len(sums) == 1, sums
-    ms[name] = best; print(name, best, flush=True)
+    ms[name] = {t: round(statistics.median(v), 1) for t, v in times.items()}; print(name, ms[name], flush=True)
 g = {t: round(math.exp(sum(math.log(ms[x][t] / ms[x]['C']) for x in KS) / len(KS)), 3) for t in ('before', 'after')}
 now = subprocess.run(['git', '-C', ROOT, 'log', '-1', '--format=%h', '--', 'bootstrap'], capture_output=True, text=True).stdout.strip()
 cpu = next(x.split(':')[1].strip() for x in open('/proc/cpuinfo') if 'model name' in x)

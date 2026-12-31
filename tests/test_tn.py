@@ -63,7 +63,7 @@ def wanted(name, compute):
 
 # 1. exp, log, tanh in f64 against the C library
 R = random.Random(11)
-for fn, ref, lo, hi in (('tn_exp64', math.exp, -100, 88), ('tn_log64', math.log, 1e-30, 1e30), ('tn_tanh64', math.tanh, -25, 25)):
+for fn, ref, lo, hi in (('tn_exp64', math.exp, -100, 88), ('tn_log64', math.log, 1e-30, 1e30), ('tn_tanh64', math.tanh, -25, 25), ('tn_erf64', math.erf, -4, 4)):
     worst = 0
     for i in range(3000):
         x = R.uniform(lo, hi) if fn != 'tn_log64' else math.exp(R.uniform(-69, 69))
@@ -71,7 +71,7 @@ for fn, ref, lo, hi in (('tn_exp64', math.exp, -100, 88), ('tn_log64', math.log,
         got = b2d(native.call(fn, [d2b(x)]) if native else run_vm(mod, fn, [d2b(x)]))
         w = ref(x); worst = max(worst, abs(got - w) / max(abs(w), 1e-300))
     checks += 1
-    if worst > (2e-12 if fn == 'tn_tanh64' else 4e-15): bad += 1; print('MISMATCH', fn, 'relative error', worst)
+    if worst > {'tn_tanh64': 2e-12, 'tn_erf64': 1e-8}.get(fn, 4e-15): bad += 1; print('MISMATCH', fn, 'relative error', worst)
     else: print(f'{fn}: worst relative error {worst:.1e} over 3000 values')
 
 # 2. every operation: value and gradients
@@ -87,11 +87,13 @@ CASES = [  # name, op, shape a, shape b (None = one input), range of a
     ('matmul', 'tn_matmul', (4, 5), (5, 3), (-2, 2)), ('matmul_1', 'tn_matmul', (1, 7), (7, 1), (-2, 2)), ('matmul_big', 'tn_matmul', (17, 9), (9, 13), (-1, 1)),
     ('relu', 'tn_relu', (4, 6), None, (-2, 2)), ('tanh', 'tn_tanh', (4, 6), None, (-4, 4)), ('tanh_small', 'tn_tanh', (10,), None, (-1e-3, 1e-3)),
     ('sigmoid', 'tn_sigmoid', (4, 6), None, (-8, 8)), ('exp', 'tn_exp', (4, 6), None, (-5, 5)), ('log', 'tn_log', (4, 6), None, (0.01, 9)),
+    ('gelu', 'tn_gelu', (4, 6), None, (-4, 4)), ('gelu_far', 'tn_gelu', (8,), None, (-9, 9)), ('norm', 'tn_norm', (3, 5), None, (-2, 2)), ('norm_3d', 'tn_norm', (2, 3, 4), None, (-5, 5)),
     ('sum', 'tn_sum', (6, 7), None, (-2, 2)), ('mean', 'tn_mean', (6, 7), None, (-2, 2)), ('t', 'tn_t', (3, 5), None, (-2, 2)),
 ]
 TORCH = dict(tn_add=lambda a, b: a + b, tn_sub=lambda a, b: a - b, tn_mul=lambda a, b: a * b, tn_matmul=lambda a, b: a @ b,
              tn_relu=lambda a: torch.relu(a), tn_tanh=lambda a: torch.tanh(a), tn_sigmoid=lambda a: torch.sigmoid(a), tn_exp=lambda a: torch.exp(a),
-             tn_log=lambda a: torch.log(a), tn_sum=lambda a: a.sum(), tn_mean=lambda a: a.mean(), tn_t=lambda a: a.t()) if torch else {}
+             tn_log=lambda a: torch.log(a), tn_sum=lambda a: a.sum(), tn_mean=lambda a: a.mean(), tn_t=lambda a: a.t(),
+             tn_gelu=lambda a: torch.nn.functional.gelu(a), tn_norm=lambda a: torch.nn.functional.layer_norm(a, a.shape[-1:])) if torch else {}
 
 def run_case(case, vm):
     name, op, sa, sb, (lo, hi) = case
@@ -164,6 +166,47 @@ if native:
     for nm, f in (('softmax', soft), ('embedding', emb)):
         checks += 1
         if f(True)[0] != f(False)[0]: bad += 1; print('VM and native differ:', nm)
+
+# 3c. one transformer block on a sequence of 6 tokens, width 8: attention with a mask, then a small network, each after a norm
+T, D = 6, 8
+names = ['emb', 'wq', 'wk', 'wv', 'wo', 'g1', 'b1', 'g2', 'b2', 'f1', 'c1', 'f2', 'c2']
+shapes = dict(emb=(11, D), wq=(D, D), wk=(D, D), wv=(D, D), wo=(D, D), g1=(D,), b1=(D,), g2=(D,), b2=(D,), f1=(D, 16), c1=(16,), f2=(16, D), c2=(D,))
+tw = {n: rnd(shapes[n], -0.6, 0.6, 40 + i) for i, n in enumerate(names)}
+toks, tgt = [3, 10, 0, 7, 7, 2], [10, 0, 7, 7, 2, 5]
+mask = [0.0 if j <= i else -1e9 for i in range(T) for j in range(T)]
+def block(vm):
+    A = Arena(size=1 << 18, nodes=128, vm=vm)
+    P = {n: A.tensor(tw[n], shapes[n]) for n in names}
+    for p in P.values(): A('tn_param', p)
+    x = A('tn_embed', P['emb'], A.tensor(toks, (T,), ints=True))
+    h = A('tn_add', A('tn_mul', A('tn_norm', x), P['g1']), P['b1'])
+    q, k, v = (A('tn_matmul', h, P[n]) for n in ('wq', 'wk', 'wv'))
+    att = A('tn_mul', A('tn_matmul', q, A('tn_t', k)), A.tensor([D ** -0.5], (1,)))
+    att = A('tn_softmax', A('tn_add', att, A.tensor(mask, (T, T))))
+    x = A('tn_add', x, A('tn_matmul', A('tn_matmul', att, v), P['wo']))
+    h = A('tn_add', A('tn_mul', A('tn_norm', x), P['g2']), P['b2'])
+    h = A('tn_add', A('tn_matmul', A('tn_gelu', A('tn_add', A('tn_matmul', h, P['f1']), P['c1'])), P['f2']), P['c2'])
+    x = A('tn_add', x, h)
+    loss = A('tn_xent', A('tn_matmul', x, A('tn_t', P['emb'])), A.tensor(tgt, (T,), ints=True))
+    A('tn_backward', loss)
+    return [A.read(loss), A.read(x)] + [A.read(P[n], True) for n in names]
+def torch_block():
+    F = torch.nn.functional
+    P = {n: torch.tensor(tw[n]).reshape(shapes[n]).requires_grad_() for n in names}
+    x = F.embedding(torch.tensor(toks), P['emb'])
+    h = F.layer_norm(x, (D,)) * P['g1'] + P['b1']
+    att = torch.softmax((h @ P['wq']) @ (h @ P['wk']).t() * torch.tensor(D ** -0.5) + torch.tensor(mask).reshape(T, T), dim=-1)
+    x = x + att @ (h @ P['wv']) @ P['wo']
+    h = F.layer_norm(x, (D,)) * P['g2'] + P['b2']
+    x = x + F.gelu(h @ P['f1'] + P['c1']) @ P['f2'] + P['c2']
+    loss = F.cross_entropy(x @ P['emb'].t(), torch.tensor(tgt)); loss.backward()
+    return [[loss.item()], x.detach().flatten().tolist()] + [P[n].grad.flatten().tolist() for n in names]
+got = block(native is None); want = wanted('block', torch_block)
+for nm, g, w in zip(['loss', 'output'] + ['grad ' + n for n in names], got, want): check('transformer block ' + nm, g, w, rtol=1e-4, atol=5e-6)
+print(f'transformer block: loss {got[0][0]:.5f}; PyTorch {want[0][0]:.5f}; output and all {len(names)} gradients agree')
+if native:
+    checks += 1
+    if block(True) != got: bad += 1; print('VM and native differ: transformer block')
 
 # 4. a network trained for 200 steps: the same start, the same data, the same learning rate as PyTorch
 N, H, STEPS, LR = 90, 16, 200, 0.5

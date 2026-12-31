@@ -30,6 +30,8 @@ const TN_XENT 12
 const TN_T 13
 const TN_SOFTMAX 14
 const TN_EMBED 15
+const TN_NORM 16
+const TN_GELU 17
 
 ; ----- numbers: exp, log and tanh in f64, as the language has only + - * / and square root -----
 
@@ -183,6 +185,36 @@ fn tn_tanh64 x:i64 -> i64
   ret r
 endfn
 
+; the error function, by its series up to 4 and as 1 beyond (it is within 0.00000002 of 1 there)
+fn tn_erf64 x:i64 -> i64
+  a = and x 0x7FFFFFFFFFFFFFFF
+  c = flt 4.0 a
+  if ne c 0
+    r = 1.0
+    c = flt x 0.0
+    if ne c 0
+      r = -1.0
+    end
+    ret r
+  end
+  z = fmul x x
+  t = x
+  s = x
+  for n 1 90
+    nf = itof n
+    t = fmul t z
+    t = fdiv t nf
+    t = fsub 0.0 t
+    d = add n n
+    d = add d 1
+    d = itof d
+    u = fdiv t d
+    s = fadd s u
+  end
+  s = fmul s 1.1283791670955126
+  ret s
+endfn
+
 ; one element of relu, tanh, sigmoid, exp or log; x and the result are f32
 fn tn_un1 op:i64 x:i64 -> i64
   if eq op TN_RELU
@@ -206,6 +238,13 @@ fn tn_un1 op:i64 x:i64 -> i64
   end
   if eq op TN_LOG
     d = call tn_log64 d
+  end
+  if eq op TN_GELU
+    e = fmul d 0.7071067811865476
+    e = call tn_erf64 e
+    e = fadd e 1.0
+    e = fmul e 0.5
+    d = fmul d e
   end
   r = ftof32 d
   ret r
@@ -614,6 +653,12 @@ fn tn_log m:buf a:i64 -> i64
   ret t
 endfn
 
+; as torch.nn.functional.gelu
+fn tn_gelu m:buf a:i64 -> i64
+  t = call tn_un m TN_GELU a
+  ret t
+endfn
+
 fn tn_un_back m:buf t:i64
   op = call tn_f m t 0
   a = call tn_f m t 8
@@ -650,6 +695,24 @@ fn tn_un_back m:buf t:i64
         k = add pa i
         x = ld32 m k
         gv = f32div gv x
+      end
+      if eq op TN_GELU
+        k = add pa i
+        x = ld32 m k
+        x = f32tof x
+        u = fmul x 0.7071067811865476
+        u = call tn_erf64 u
+        u = fadd u 1.0
+        u = fmul u 0.5
+        e = fmul x x
+        e = fmul e -0.5
+        e = call tn_exp64 e
+        e = fmul e 0.3989422804014327
+        e = fmul e x
+        u = fadd u e
+        gv = f32tof gv
+        gv = fmul gv u
+        gv = ftof32 gv
       end
       k = add ga i
       v = ld32 m k
@@ -1099,6 +1162,128 @@ fn tn_embed_back m:buf t:i64
   end
 endfn
 
+; each run of the last dimension brought to mean 0 and spread 1, as torch.nn.functional.layer_norm(a, (c,))
+; with eps 0.00001. Multiply by a weight and add a bias with tn_mul and tn_add. One over each run's spread is kept
+; after the result's numbers, for the way back.
+fn tn_norm m:buf a:i64 -> i64
+  s = call tn_f m a 1
+  n = call tn_ndim m a
+  n = sub n 1
+  c = call tn_dim m a n
+  req = call tn_f m a 11
+  t = call tn_node m TN_NORM s req
+  call tn_same_shape m t a
+  call tn_put m t 8 a
+  n = udiv s c
+  k = call tn_alloc m n
+  call tn_put m t 10 k
+  pa = call tn_f m a 6
+  po = call tn_f m t 6
+  cf = itof c
+  i = 0
+  while ult i s
+    mu = 0.0
+    for j 0 c
+      q = add pa i
+      q = add q j
+      x = ld32 m q
+      x = f32tof x
+      mu = fadd mu x
+    end
+    mu = fdiv mu cf
+    va = 0.0
+    for j 0 c
+      q = add pa i
+      q = add q j
+      x = ld32 m q
+      x = f32tof x
+      x = fsub x mu
+      x = fmul x x
+      va = fadd va x
+    end
+    va = fdiv va cf
+    va = fadd va 0.00001
+    va = fsqrt va
+    va = fdiv 1.0 va
+    x = ftof32 va
+    st32 m k x
+    k = add k 1
+    for j 0 c
+      q = add pa i
+      q = add q j
+      x = ld32 m q
+      x = f32tof x
+      x = fsub x mu
+      x = fmul x va
+      x = ftof32 x
+      q = add po i
+      q = add q j
+      st32 m q x
+    end
+    i = add i c
+  end
+  ret t
+endfn
+
+fn tn_norm_back m:buf t:i64
+  a = call tn_f m t 8
+  ga = call tn_f m a 7
+  if ne ga 0
+    s = call tn_f m t 1
+    n = call tn_ndim m t
+    n = sub n 1
+    c = call tn_dim m t n
+    g = call tn_f m t 7
+    po = call tn_f m t 6
+    k = call tn_f m t 10
+    cf = itof c
+    i = 0
+    while ult i s
+      mg = 0.0
+      my = 0.0
+      for j 0 c
+        q = add i j
+        q = add q g
+        gv = ld32 m q
+        gv = f32tof gv
+        mg = fadd mg gv
+        q = add i j
+        q = add q po
+        y = ld32 m q
+        y = f32tof y
+        y = fmul y gv
+        my = fadd my y
+      end
+      mg = fdiv mg cf
+      my = fdiv my cf
+      r = ld32 m k
+      r = f32tof r
+      k = add k 1
+      for j 0 c
+        q = add i j
+        q = add q g
+        gv = ld32 m q
+        gv = f32tof gv
+        gv = fsub gv mg
+        q = add i j
+        q = add q po
+        y = ld32 m q
+        y = f32tof y
+        y = fmul y my
+        gv = fsub gv y
+        gv = fmul gv r
+        gv = ftof32 gv
+        q = add i j
+        q = add q ga
+        v = ld32 m q
+        v = f32add v gv
+        st32 m q v
+      end
+      i = add i c
+    end
+  end
+endfn
+
 ; ----- gradients and learning -----
 
 ; like loss.backward(): fills the gradient of everything the loss was made from. The loss has one element.
@@ -1124,6 +1309,12 @@ fn tn_backward m:buf loss:i64
           if ule op TN_LOG
             call tn_un_back m i
           end
+        end
+        if eq op TN_GELU
+          call tn_un_back m i
+        end
+        if eq op TN_NORM
+          call tn_norm_back m i
         end
         if eq op TN_SUM
           call tn_red_back m i

@@ -6,6 +6,7 @@
 base:
 	.word vadd8-base, vadd16-base, vadd32-base, vadd64-base, vsub8-base, vsub16-base, vsub32-base, vsub64-base
 	.word vand-base, vor-base, vxor-base, vminu8-base, vmaxu8-base, vcopy-base, vfill8-base, vsum8-base, veq-base, vfind8-base
+	.word vf32add-base, vf32sub-base, vf32mul-base, vf32div-base, vf32scale-base, vf32axpy-base, vf32dot-base, vf32sum-base
 vbad:	li a0, 1
 	ret
 .macro OVL r
@@ -158,3 +159,121 @@ vfind8:	andi a2, a2, 0xff
 	j 1b
 2:	mv a0, t1
 	ret
+
+# ---------------------------------------------------------------- f32 elements (scalar F loops)
+# Every NaN that comes out is the one NaN 0x7FC00000.
+.macro FCAN
+	feq.s t3, ft0, ft0
+	bnez t3, 5f
+	lui t3, 0x7fc00
+	fmv.w.x ft0, t3
+5:
+.endm
+.macro FBIN name, ins
+\name:
+	beq a3, a1, 7f
+	j vbad
+7:	beq a5, a1, 8f
+	j vbad
+8:	andi t0, a1, 3
+	beqz t0, 6f
+	j vbad
+6:
+	OVL a2
+	OVL a4
+	li t1, 0
+1:	bgeu t1, a1, 2f
+	add t2, a2, t1
+	flw ft0, 0(t2)
+	add t2, a4, t1
+	flw ft1, 0(t2)
+	\ins ft0, ft0, ft1
+	FCAN
+	add t2, a0, t1
+	fsw ft0, 0(t2)
+	addi t1, t1, 4
+	j 1b
+2:	li a0, 0
+	ret
+.endm
+	FBIN vf32add, fadd.s
+	FBIN vf32sub, fsub.s
+	FBIN vf32mul, fmul.s
+	FBIN vf32div, fdiv.s
+.macro FSC name, axpy
+\name:
+	beq a3, a1, 7f
+	j vbad
+7:	andi t0, a1, 3
+	beqz t0, 6f
+	j vbad
+6:
+	OVL a2
+	fmv.w.x ft2, a4
+	li t1, 0
+1:	bgeu t1, a1, 2f
+	add t2, a2, t1
+	flw ft0, 0(t2)
+	fmul.s ft0, ft0, ft2
+	add t2, a0, t1
+.if \axpy
+	flw ft1, 0(t2)
+	fadd.s ft0, ft1, ft0
+.endif
+	FCAN
+	fsw ft0, 0(t2)
+	addi t1, t1, 4
+	j 1b
+2:	li a0, 0
+	ret
+.endm
+	FSC vf32scale, 0
+	FSC vf32axpy, 1
+# eight running sums fa0..fa7, element i into sum i mod 8, then ((s0+s4)+(s2+s6)) + ((s1+s5)+(s3+s7))
+.macro FRED name, dot
+\name:
+	li t0, 4
+	beq a1, t0, 7f
+	j vbad
+7:
+.if \dot
+	beq a5, a3, 8f
+	j vbad
+8:
+.endif
+	andi t0, a3, 3
+	beqz t0, 6f
+	j vbad
+6:
+	.irp r, fa0, fa1, fa2, fa3, fa4, fa5, fa6, fa7
+	fmv.w.x \r, zero
+	.endr
+	li t1, 0
+1:
+	.irp r, fa0, fa1, fa2, fa3, fa4, fa5, fa6, fa7
+	bgeu t1, a3, 2f
+	add t2, a2, t1
+	flw ft0, 0(t2)
+.if \dot
+	add t2, a4, t1
+	flw ft1, 0(t2)
+	fmul.s ft0, ft0, ft1
+.endif
+	fadd.s \r, \r, ft0
+	addi t1, t1, 4
+	.endr
+	j 1b
+2:	fadd.s fa0, fa0, fa4
+	fadd.s fa2, fa2, fa6
+	fadd.s fa1, fa1, fa5
+	fadd.s fa3, fa3, fa7
+	fadd.s fa0, fa0, fa2
+	fadd.s fa1, fa1, fa3
+	fadd.s ft0, fa0, fa1
+	FCAN
+	fsw ft0, 0(a0)
+	li a0, 0
+	ret
+.endm
+	FRED vf32dot, 1
+	FRED vf32sum, 0

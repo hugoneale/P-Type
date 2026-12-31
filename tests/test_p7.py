@@ -193,7 +193,7 @@ for op in VOPS:
         src += [f'fn t_{op} {ps} -> i64', f'  {op} {args}', '  ret 0', 'endfn']
     if nb >= 2 and not hasr:     # aliasing: destination and sources are views of one buffer
         src += [f'fn a_{op} s:buf o1:i64 n:i64 -> i64', '  d = slice s 0 n', '  a = slice s o1 n',
-                f'  {op} d a' + (' a' if nb == 3 else ''), '  ret 0', 'endfn']
+                f'  {op} d a' + (' a' if nb == 3 else '') + (' n' if hasx else ''), '  ret 0', 'endfn']
 vm_ = parse('\n'.join(src)); verify(vm_)
 cases = []
 for op in VOPS:
@@ -208,6 +208,90 @@ for op in VOPS:
         for o1, n in ((0, 64), (8, 32), (16, 16), (4, 40), (64, 32), (32, 33)):
             cases.append((f'a_{op}', (bytes(rnd.randrange(256) for _ in range(128)), o1, n)))
 agree(f'bulk vector ops: {len(VOPS)} ops x 13 lengths, plus length-mismatch and aliasing traps', vm_, cases)
+
+# ---------------------------------------------------------------- bulk f32 ops: the same bits on the VM and every processor
+F32S = [0, 0x80000000, 0x3F800000, 0xBF800000, 0x7F800000, 0xFF800000, 0x7FC00000, 0xFFC00001, 0x7F800001, 1, 0x80000001,
+        0x007FFFFF, 0x00800000, 0x7F7FFFFF, 0xFF7FFFFF, 0x3EAAAAAB, 0x40490FDB, 0x4B800000, 0x33800000, 0x0DA24260]
+def f32buf(n, wild):
+    out = []
+    for _ in range(n):
+        q = rnd.random()
+        if wild and q < 0.3: out.append(rnd.choice(F32S))
+        elif wild and q < 0.4: out.append(rnd.getrandbits(32))
+        else: out.append(struct.unpack('<I', struct.pack('<f', rnd.uniform(-100, 100) * 10 ** rnd.choice((-20, -3, 0, 0, 0, 3, 18))))[0])
+    return struct.pack(f'<{n}I', *out)
+fsrc = "".join(f"fn e3_{k} d:buf a:buf b:buf -> i64\n  {op} d a b\n  ret 0\nendfn\n" for k, op in enumerate(('vf32add', 'vf32sub', 'vf32mul', 'vf32div')))
+fsrc += "".join(f"fn e2_{k} d:buf a:buf x:i64 -> i64\n  {op} d a x\n  ret 0\nendfn\n" for k, op in enumerate(('vf32scale', 'vf32axpy')))
+fsrc += """
+fn red_0 r:buf a:buf b:buf -> i64
+  vf32dot r a b
+  v = ld32 r 0
+  ret v
+endfn
+fn red_1 r:buf a:buf -> i64
+  vf32sum r a
+  v = ld32 r 0
+  ret v
+endfn
+fn inplace op:i64 s:buf o1:i64 n:i64 x:i64 -> i64
+  d = slice s 0 n
+  a = slice s o1 n
+  if eq op 0
+    vf32add d a d
+  end
+  if eq op 1
+    vf32div d d a
+  end
+  if eq op 2
+    vf32scale d a x
+  end
+  if eq op 3
+    vf32axpy d a x
+  end
+  ret 0
+endfn
+; the same sums written out one element at a time: the bulk operations are these, and nothing else
+fn slow_axpy d:buf a:buf x:i64 -> i64
+  dw = slice d 0 0
+  aw = slice a 0 0
+  n = len d
+  n = shr n 2
+  for i 0 n
+    o = mul i 4
+    dw = slice d o 4
+    aw = slice a o 4
+    u = ld32 aw 0
+    v = ld32 dw 0
+    u = f32mul x u
+    v = f32add v u
+    st32 dw 0 v
+  end
+  ret 0
+endfn
+"""
+fm = parse(fsrc); verify(fm)
+fm = decode(encode(fm)); verify(fm)
+cases = []
+for n in (0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 100):
+    for wild in (0, 1):
+        for op in range(4):
+            cases.append((f'e3_{op}', (bytes(4 * n), f32buf(n, wild), f32buf(n, wild))))
+        for op in range(2):
+            cases.append((f'e2_{op}', (f32buf(n, wild), f32buf(n, wild), struct.unpack('<I', f32buf(1, wild))[0] | rnd.getrandbits(32) << 32)))
+            cases.append(('red_0', (bytes(4), f32buf(n, wild), f32buf(n, wild))) if op == 0 else ('red_1', (bytes(4), f32buf(n, wild))))
+        x = struct.unpack('<I', f32buf(1, 0))[0]
+        a = f32buf(n, wild); d = f32buf(n, wild)
+        cases.append(('e2_1', (d, a, x))); cases.append(('slow_axpy', (d, a, x)))
+cases += [('e3_0', (bytes(16), bytes(16), bytes(12))), ('e3_2', (bytes(16), bytes(12), bytes(16))), ('e3_1', (bytes(6), bytes(6), bytes(6))),
+          ('e2_0', (bytes(8), bytes(12), 0)), ('e2_1', (bytes(7), bytes(7), 0)), ('red_0', (bytes(8), bytes(8), bytes(8))),
+          ('red_0', (bytes(4), bytes(8), bytes(12))), ('red_1', (bytes(4), bytes(6))), ('red_1', (bytes(3), bytes(8)))]
+for op in range(4):
+    for o1, n in ((0, 64), (8, 32), (16, 16), (4, 40), (64, 32), (32, 32), (60, 64)):
+        cases.append(('inplace', (op, f32buf(32, 1), o1, n, 0x40200000)))
+agree('bulk f32 ops (element by element, scale, a*x+y, dot, sum; lengths 0 to 100, NaN, traps, overlap)', fm, cases)
+r1 = [vm(fm, 'e2_1', c[1])[1] for c in cases if c[0] == 'slow_axpy']
+r2 = [vm(fm, 'slow_axpy', c[1])[1] for c in cases if c[0] == 'slow_axpy']
+check('vf32axpy is the scalar loop written out, bit for bit', r1 == r2 and len(r1) == 32)
 
 # ---------------------------------------------------------------- system calls (Linux): getuid is 102 on x86-64, 174 on AArch64 and RISC-V
 SC = 'fn uid nr:i64 -> i64 !os\n  r = syscall nr\n  ret r\nendfn'

@@ -2189,7 +2189,16 @@ endfn
 
 ; RAW to SRC, line by line
 fn lowerall !os
-  n = vget(VRAWLEN)
+  r = static RAW
+  s = static SRC
+  ; readall leaves the input in SRC, as it always did (NeOS has a readall of its own): it moves to RAW, and SRC is written anew
+  n = vget(VSRCLEN)
+  vset(VRAWLEN, n)
+  i = 0
+  while i * 8 < n
+    r.u64[i] = s.u64[i]
+    i += 1
+  end
   p = 0
   ln = 0
   vset(VSRCLEN, 0)
@@ -9540,7 +9549,7 @@ endfn
 
 ; ---------------------------------------------------------------- driver
 fn readall !os
-  s = static RAW
+  s = static SRC
   p = 0
   loop
     room = sub 16777216 p
@@ -9557,7 +9566,7 @@ fn readall !os
     end
     p = add p r
   end
-  call vset VRAWLEN p
+  call vset VSRCLEN p
 endfn
 
 fn rewind

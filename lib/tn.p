@@ -34,6 +34,12 @@ const TN_NORM 16
 const TN_GELU 17
 const TN_COLS 18
 const TN_CATC 19
+const TN_VIEW 20
+const TN_SWAP 21
+const TN_SILU 22
+const TN_RMS 23
+const TN_ROPE 24
+const TN_REP 25
 
 ; ----- numbers: exp, log and tanh in f64, as the language has only + - * / and square root -----
 
@@ -217,6 +223,70 @@ fn tn_erf64 x:i64 -> i64
   ret s
 endfn
 
+; the sine of x + q quarter turns: q = 0 gives the sine and q = 1 the cosine. For x up to about a million.
+fn tn_sin64 x:i64 q:i64 -> i64
+  t = fmul x 0.6366197723675814
+  c = flt t 0.0
+  if ne c 0
+    t = fsub t 0.5
+  else
+    t = fadd t 0.5
+  end
+  k = ftoi t
+  t = itof k
+  u = fmul t 1.5707963267341256
+  r = fsub x u
+  u = fmul t 0.00000000006077100506506192
+  r = fsub r u
+  z = fmul r r
+  k = add k q
+  q = and k 1
+  p = 0
+  if eq q 0
+    p = 0.0000000000000028114572543455206
+    p = fmul p z
+    p = fadd p -0.0000000000007647163731819816
+    p = fmul p z
+    p = fadd p 0.00000000016059043836821613
+    p = fmul p z
+    p = fadd p -0.00000002505210838544172
+    p = fmul p z
+    p = fadd p 0.0000027557319223985893
+    p = fmul p z
+    p = fadd p -0.0001984126984126984
+    p = fmul p z
+    p = fadd p 0.008333333333333333
+    p = fmul p z
+    p = fadd p -0.16666666666666666
+    p = fmul p z
+    p = fadd p 1.0
+    p = fmul p r
+  else
+    p = 0.00000000000004779477332387385
+    p = fmul p z
+    p = fadd p -0.000000000011470745597729725
+    p = fmul p z
+    p = fadd p 0.00000000208767569878681
+    p = fmul p z
+    p = fadd p -0.0000002755731922398589
+    p = fmul p z
+    p = fadd p 0.0000248015873015873
+    p = fmul p z
+    p = fadd p -0.001388888888888889
+    p = fmul p z
+    p = fadd p 0.041666666666666664
+    p = fmul p z
+    p = fadd p -0.5
+    p = fmul p z
+    p = fadd p 1.0
+  end
+  k = and k 2
+  if ne k 0
+    p = fsub 0.0 p
+  end
+  ret p
+endfn
+
 ; one element of relu, tanh, sigmoid, exp or log; x and the result are f32
 fn tn_un1 op:i64 x:i64 -> i64
   if eq op TN_RELU
@@ -240,6 +310,12 @@ fn tn_un1 op:i64 x:i64 -> i64
   end
   if eq op TN_LOG
     d = call tn_log64 d
+  end
+  if eq op TN_SILU
+    e = fsub 0.0 d
+    e = call tn_exp64 e
+    e = fadd e 1.0
+    d = fdiv d e
   end
   if eq op TN_GELU
     e = fmul d 0.7071067811865476
@@ -719,6 +795,12 @@ fn tn_log m:buf a:i64 -> i64
   ret t
 endfn
 
+; as torch.nn.functional.silu: x times its sigmoid
+fn tn_silu m:buf a:i64 -> i64
+  t = call tn_un m TN_SILU a
+  ret t
+endfn
+
 ; as torch.nn.functional.gelu
 fn tn_gelu m:buf a:i64 -> i64
   t = call tn_un m TN_GELU a
@@ -761,6 +843,22 @@ fn tn_un_back m:buf t:i64
         k = add pa i
         x = ld32 m k
         gv = f32div gv x
+      end
+      if eq op TN_SILU
+        k = add pa i
+        x = ld32 m k
+        x = f32tof x
+        u = fsub 0.0 x
+        u = call tn_exp64 u
+        u = fadd u 1.0
+        u = fdiv 1.0 u
+        e = fsub 1.0 u
+        e = fmul e x
+        e = fadd e 1.0
+        u = fmul u e
+        gv = f32tof gv
+        gv = fmul gv u
+        gv = ftof32 gv
       end
       if eq op TN_GELU
         k = add pa i
@@ -845,28 +943,50 @@ fn tn_red_back m:buf t:i64
   end
 endfn
 
-; (r x k) times (k x c) gives (r x c)
-fn tn_matmul m:buf a:i64 b:i64 -> i64
+; how many r x k blocks a holds: 1 for two dimensions, the product of the dimensions before them for more
+fn tn_blocks m:buf a:i64 -> i64
   n = call tn_ndim m a
-  assert eq n 2
-  n = call tn_ndim m b
-  assert eq n 2
-  r = call tn_f m a 2
-  kk = call tn_f m a 3
-  n = call tn_f m b 2
-  c = call tn_f m b 3
-  assert eq kk n
-  req = call tn_f m a 11
-  n = call tn_f m b 11
-  req = or req n
-  n = mul r c
-  t = call tn_node m TN_MATMUL n req
-  call tn_shape m t r c
-  call tn_put m t 8 a
-  call tn_put m t 9 b
+  assert uge n 2
+  n = sub n 2
+  p = 1
+  for i 0 n
+    d = call tn_dim m a i
+    p = mul p d
+  end
+  ret p
+endfn
+
+; dimension k counted from the end: 1 is the last
+fn tn_dimr m:buf a:i64 k:i64 -> i64
+  n = call tn_ndim m a
+  assert ule k n
+  n = sub n k
+  d = call tn_dim m a n
+  ret d
+endfn
+
+; block number bn of t = a @ b
+fn tn_mm m:buf t:i64 bn:i64
+  a = call tn_f m t 8
+  b = call tn_f m t 9
+  r = call tn_dimr m a 2
+  kk = call tn_dimr m a 1
+  c = call tn_dimr m b 1
   pa = call tn_f m a 6
   pb = call tn_f m b 6
   po = call tn_f m t 6
+  x = mul r kk
+  x = mul x bn
+  pa = add pa x
+  x = mul r c
+  x = mul x bn
+  po = add po x
+  x = call tn_ndim m b
+  if ne x 2
+    x = mul kk c
+    x = mul x bn
+    pb = add pb x
+  end
   for i 0 r
     orow = mul i c
     orow = add orow po
@@ -878,20 +998,75 @@ fn tn_matmul m:buf a:i64 b:i64 -> i64
       call tn_axpy m orow bi c x
     end
   end
+endfn
+
+; (r x k) times (k x c) gives (r x c). With more dimensions the ones before the last two count blocks: a and b have the
+; same ones and block goes with block, or b has two dimensions and every block of a is multiplied by it.
+fn tn_matmul m:buf a:i64 b:i64 -> i64
+  bl = call tn_blocks m a
+  n = call tn_ndim m b
+  if ne n 2
+    k = call tn_ndim m a
+    assert eq n k
+    n = sub n 2
+    for i 0 n
+      d = call tn_dim m a i
+      k = call tn_dim m b i
+      assert eq d k
+    end
+  end
+  k = call tn_dimr m a 1
+  n = call tn_dimr m b 2
+  assert eq k n
+  r = call tn_dimr m a 2
+  c = call tn_dimr m b 1
+  req = call tn_f m a 11
+  n = call tn_f m b 11
+  req = or req n
+  n = mul r c
+  n = mul n bl
+  t = call tn_node m TN_MATMUL n req
+  call tn_same_shape m t a
+  n = call tn_ndim m a
+  n = add n 1
+  call tn_put m t n c
+  call tn_put m t 8 a
+  call tn_put m t 9 b
+  for i 0 bl
+    call tn_mm m t i
+  end
   ret t
 endfn
 
-fn tn_matmul_back m:buf t:i64
+fn tn_mm_back m:buf t:i64 bn:i64
   a = call tn_f m t 8
   b = call tn_f m t 9
-  r = call tn_f m a 2
-  kk = call tn_f m a 3
-  c = call tn_f m b 3
+  r = call tn_dimr m a 2
+  kk = call tn_dimr m a 1
+  c = call tn_dimr m b 1
   g = call tn_f m t 7
   pa = call tn_f m a 6
   pb = call tn_f m b 6
   ga = call tn_f m a 7
   gb = call tn_f m b 7
+  x = mul r c
+  x = mul x bn
+  g = add g x
+  x = mul r kk
+  x = mul x bn
+  pa = add pa x
+  if ne ga 0
+    ga = add ga x
+  end
+  x = call tn_ndim m b
+  if ne x 2
+    x = mul kk c
+    x = mul x bn
+    pb = add pb x
+    if ne gb 0
+      gb = add gb x
+    end
+  end
   for i 0 r
     grow = mul i c
     grow = add grow g
@@ -901,10 +1076,10 @@ fn tn_matmul_back m:buf t:i64
       b = mul q c
       if ne ga 0
         bi = add b pb
-        acc = call tn_dot m grow bi c
+        x = call tn_dot m grow bi c
         o2 = add ga a
         v = ld32 m o2
-        v = f32add v acc
+        v = f32add v x
         st32 m o2 v
       end
       if ne gb 0
@@ -914,6 +1089,145 @@ fn tn_matmul_back m:buf t:i64
         call tn_axpy m bi grow c x
       end
     end
+  end
+endfn
+
+fn tn_matmul_back m:buf t:i64
+  a = call tn_f m t 8
+  bl = call tn_blocks m a
+  for i 0 bl
+    call tn_mm_back m t i
+  end
+endfn
+
+; the same numbers in another shape, as a.view(d0, d1, d2, -1): up to three dimensions, 0 for the ones not wanted,
+; and the last one is worked out. tn_view m a 0 0 0 gives one long row.
+fn tn_view m:buf a:i64 d0:i64 d1:i64 d2:i64 -> i64
+  s = call tn_f m a 1
+  p = 1
+  n = 0
+  if ne d0 0
+    p = d0
+    n = 1
+  end
+  if ne d1 0
+    assert eq n 1
+    p = mul p d1
+    n = 2
+  end
+  if ne d2 0
+    assert eq n 2
+    p = mul p d2
+    n = 3
+  end
+  assert ule p s
+  d = urem s p
+  assert eq d 0
+  d = udiv s p
+  req = call tn_f m a 11
+  t = call tn_node m TN_VIEW s req
+  call tn_shape m t d0 d1
+  call tn_put m t 4 d2
+  n = add n 2
+  call tn_put m t n d
+  call tn_put m t 8 a
+  pa = call tn_f m a 6
+  po = call tn_f m t 6
+  call tn_vcopy m po pa s
+  ret t
+endfn
+
+fn tn_view_back m:buf t:i64
+  a = call tn_f m t 8
+  ga = call tn_f m a 7
+  if ne ga 0
+    g = call tn_f m t 7
+    s = call tn_f m t 1
+    call tn_vop m TN_ADD ga g s
+  end
+endfn
+
+; the product of the dimensions i to j - 1
+fn tn_span m:buf a:i64 i:i64 j:i64 -> i64
+  p = 1
+  while ult i j
+    d = call tn_dim m a i
+    if ne d 0
+      p = mul p d
+    end
+    i = add i 1
+  end
+  ret p
+endfn
+
+; moves the numbers of a swap: from a to t, or with back = 1 the gradient of t onto that of a
+fn tn_swap_run m:buf t:i64 back:i64
+  a = call tn_f m t 8
+  k = call tn_f m t 10
+  i = shr k 2
+  j = and k 3
+  no = call tn_span m a 0 i
+  di = call tn_dim m a i
+  k = add i 1
+  md = call tn_span m a k j
+  dj = call tn_dim m a j
+  k = add j 1
+  in = call tn_span m a k 4
+  f = add 6 back
+  a = call tn_f m a f
+  t = call tn_f m t f
+  for o 0 no
+    for x 0 di
+      for z 0 md
+        for y 0 dj
+          q = mul o dj
+          q = add q y
+          q = mul q md
+          q = add q z
+          q = mul q di
+          q = add q x
+          q = mul q in
+          q = add q t
+          if eq back 0
+            call tn_vcopy m q a in
+          else
+            call tn_vop m TN_ADD a q in
+          end
+          a = add a in
+        end
+      end
+    end
+  end
+endfn
+
+; two dimensions changed over, as a.transpose(i, j) with i below j
+fn tn_swap m:buf a:i64 i:i64 j:i64 -> i64
+  n = call tn_ndim m a
+  assert ult i j
+  assert ult j n
+  s = call tn_f m a 1
+  req = call tn_f m a 11
+  t = call tn_node m TN_SWAP s req
+  call tn_same_shape m t a
+  di = call tn_dim m a i
+  dj = call tn_dim m a j
+  k = add i 2
+  call tn_put m t k dj
+  k = add j 2
+  call tn_put m t k di
+  k = shl i 2
+  k = or k j
+  call tn_put m t 10 k
+  call tn_put m t 8 a
+  call tn_swap_run m t 0
+  ret t
+endfn
+
+fn tn_swap_back m:buf t:i64
+  a = call tn_f m t 8
+  ga = call tn_f m a 7
+  if ne ga 0
+    call tn_swap_run m t 1
   end
 endfn
 
@@ -1208,13 +1522,13 @@ endfn
 ; each run of the last dimension brought to mean 0 and spread 1, as torch.nn.functional.layer_norm(a, (c,))
 ; with eps 0.00001. Multiply by a weight and add a bias with tn_mul and tn_add. One over each run's spread is kept
 ; after the result's numbers, for the way back.
-fn tn_norm m:buf a:i64 -> i64
+fn tn_nrm m:buf op:i64 a:i64 eps:i64 -> i64
   s = call tn_f m a 1
   n = call tn_ndim m a
   n = sub n 1
   c = call tn_dim m a n
   req = call tn_f m a 11
-  t = call tn_node m TN_NORM s req
+  t = call tn_node m op s req
   call tn_same_shape m t a
   call tn_put m t 8 a
   n = udiv s c
@@ -1234,6 +1548,9 @@ fn tn_norm m:buf a:i64 -> i64
       mu = fadd mu x
     end
     mu = fdiv mu cf
+    if eq op TN_RMS
+      mu = 0.0
+    end
     va = 0.0
     for j 0 c
       q = add pa i
@@ -1245,7 +1562,7 @@ fn tn_norm m:buf a:i64 -> i64
       va = fadd va x
     end
     va = fdiv va cf
-    va = fadd va 0.00001
+    va = fadd va eps
     va = fsqrt va
     va = fdiv 1.0 va
     x = ftof32 va
@@ -1268,7 +1585,20 @@ fn tn_norm m:buf a:i64 -> i64
   ret t
 endfn
 
+fn tn_norm m:buf a:i64 -> i64
+  t = call tn_nrm m TN_NORM a 0.00001
+  ret t
+endfn
+
+; each run of the last dimension divided by the root of its mean square, as torch.nn.functional.rms_norm(a, (c,), eps=eps);
+; eps is f64
+fn tn_rms m:buf a:i64 eps:i64 -> i64
+  t = call tn_nrm m TN_RMS a eps
+  ret t
+endfn
+
 fn tn_norm_back m:buf t:i64
+  op = call tn_f m t 0
   a = call tn_f m t 8
   ga = call tn_f m a 7
   if ne ga 0
@@ -1298,6 +1628,9 @@ fn tn_norm_back m:buf t:i64
         my = fadd my y
       end
       mg = fdiv mg cf
+      if eq op TN_RMS
+        mg = 0.0
+      end
       my = fdiv my cf
       r = ld32 m k
       r = f32tof r
@@ -1456,6 +1789,171 @@ fn tn_catc_back m:buf t:i64
   end
 endfn
 
+; places in a sequence turned into angles (rotary positions, as Llama and Qwen models use them): a's last two dimensions
+; are (places x width). Number i of the first half and number i of the second half of a row are turned together by
+; (p0 + row) / theta ^ (2 i / width). p0 is the place of the first row; theta is f64, 10000.0 in the first such models.
+fn tn_rope m:buf a:i64 p0:i64 theta:i64 -> i64
+  s = call tn_f m a 1
+  d = call tn_dimr m a 1
+  k = and d 1
+  assert eq k 0
+  req = call tn_f m a 11
+  t = call tn_node m TN_ROPE s req
+  call tn_same_shape m t a
+  call tn_put m t 8 a
+  h = shr d 1
+  r = call tn_dimr m a 2
+  n = mul r d
+  k = call tn_alloc m n
+  call tn_put m t 10 k
+  lt = call tn_log64 theta
+  df = itof h
+  lt = fdiv lt df
+  for i 0 r
+    pf = add p0 i
+    pf = itof pf
+    for j 0 h
+      w = itof j
+      w = fmul w lt
+      w = fsub 0.0 w
+      w = call tn_exp64 w
+      w = fmul w pf
+      c = call tn_sin64 w 1
+      c = ftof32 c
+      st32 m k c
+      c = call tn_sin64 w 0
+      c = ftof32 c
+      q = add k h
+      st32 m q c
+      k = add k 1
+    end
+    k = add k h
+  end
+  call tn_rope_run m t 0
+  ret t
+endfn
+
+; turns a into t, or with back = 1 turns the gradient of t back onto that of a
+fn tn_rope_run m:buf t:i64 back:i64
+  a = call tn_f m t 8
+  s = call tn_f m t 1
+  r = call tn_dimr m t 2
+  d = call tn_dimr m t 1
+  n = mul r d
+  h = shr d 1
+  cs = call tn_f m t 10
+  f = add 6 back
+  a = call tn_f m a f
+  t = call tn_f m t f
+  i = 0
+  while ult i s
+    k = urem i n
+    k = add k cs
+    for j 0 h
+      c = ld32 m k
+      q = add k h
+      sn = ld32 m q
+      k = add k 1
+      p = add i j
+      q = add p h
+      if eq back 0
+        o = add a p
+        x = ld32 m o
+        o = add a q
+        y = ld32 m o
+        u = f32mul x c
+        v = f32mul y sn
+        u = f32sub u v
+        o = add t p
+        st32 m o u
+        u = f32mul y c
+        v = f32mul x sn
+        u = f32add u v
+        o = add t q
+        st32 m o u
+      else
+        o = add t p
+        x = ld32 m o
+        o = add t q
+        y = ld32 m o
+        u = f32mul x c
+        v = f32mul y sn
+        u = f32add u v
+        o = add a p
+        v = ld32 m o
+        u = f32add u v
+        st32 m o u
+        u = f32mul y c
+        v = f32mul x sn
+        u = f32sub u v
+        o = add a q
+        v = ld32 m o
+        u = f32add u v
+        st32 m o u
+      end
+    end
+    i = add i d
+  end
+endfn
+
+fn tn_rope_back m:buf t:i64
+  a = call tn_f m t 8
+  ga = call tn_f m a 7
+  if ne ga 0
+    call tn_rope_run m t 1
+  end
+endfn
+
+; every entry of the second dimension n times in a row, as a.repeat_interleave(n, dim=1): the shared key and value
+; heads of newer language models
+fn tn_rep m:buf a:i64 n:i64 -> i64
+  k = call tn_ndim m a
+  assert uge k 2
+  assert ugt n 0
+  s = call tn_f m a 1
+  s = mul s n
+  req = call tn_f m a 11
+  t = call tn_node m TN_REP s req
+  call tn_same_shape m t a
+  k = call tn_f m a 3
+  k = mul k n
+  call tn_put m t 3 k
+  call tn_put m t 8 a
+  call tn_put m t 10 n
+  call tn_rep_run m t 0
+  ret t
+endfn
+
+fn tn_rep_run m:buf t:i64 back:i64
+  a = call tn_f m t 8
+  n = call tn_f m t 10
+  w = call tn_span m a 2 4
+  e = call tn_f m a 1
+  f = add 6 back
+  a = call tn_f m a f
+  t = call tn_f m t f
+  e = add e a
+  while ult a e
+    for i 0 n
+      if eq back 0
+        call tn_vcopy m t a w
+      else
+        call tn_vop m TN_ADD a t w
+      end
+      t = add t w
+    end
+    a = add a w
+  end
+endfn
+
+fn tn_rep_back m:buf t:i64
+  a = call tn_f m t 8
+  ga = call tn_f m a 7
+  if ne ga 0
+    call tn_rep_run m t 1
+  end
+endfn
+
 ; ----- gradients and learning -----
 
 ; like loss.backward(): fills the gradient of everything the loss was made from. The loss has one element.
@@ -1487,6 +1985,24 @@ fn tn_backward m:buf loss:i64
         end
         if eq op TN_NORM
           call tn_norm_back m i
+        end
+        if eq op TN_SILU
+          call tn_un_back m i
+        end
+        if eq op TN_RMS
+          call tn_norm_back m i
+        end
+        if eq op TN_ROPE
+          call tn_rope_back m i
+        end
+        if eq op TN_REP
+          call tn_rep_back m i
+        end
+        if eq op TN_VIEW
+          call tn_view_back m i
+        end
+        if eq op TN_SWAP
+          call tn_swap_back m i
         end
         if eq op TN_COLS
           call tn_cols_back m i

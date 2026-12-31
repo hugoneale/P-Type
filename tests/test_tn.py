@@ -63,15 +63,16 @@ def wanted(name, compute):
 
 # 1. exp, log, tanh in f64 against the C library
 R = random.Random(11)
-for fn, ref, lo, hi in (('tn_exp64', math.exp, -100, 88), ('tn_log64', math.log, 1e-30, 1e30), ('tn_tanh64', math.tanh, -25, 25), ('tn_erf64', math.erf, -4, 4)):
+for fn, ref, lo, hi in (('tn_exp64', math.exp, -100, 88), ('tn_log64', math.log, 1e-30, 1e30), ('tn_tanh64', math.tanh, -25, 25), ('tn_erf64', math.erf, -4, 4), ('tn_sin64', math.sin, -3000, 3000), ('tn_cos64', math.cos, -3000, 3000)):
     worst = 0
     for i in range(3000):
         x = R.uniform(lo, hi) if fn != 'tn_log64' else math.exp(R.uniform(-69, 69))
         if i < 200 and fn != 'tn_log64': x = R.uniform(-1e-3, 1e-3)
-        got = b2d(native.call(fn, [d2b(x)]) if native else run_vm(mod, fn, [d2b(x)]))
+        fa = ('tn_sin64', [d2b(x), fn == 'tn_cos64']) if fn in ('tn_sin64', 'tn_cos64') else (fn, [d2b(x)])
+        got = b2d(native.call(*fa) if native else run_vm(mod, *fa))
         w = ref(x); worst = max(worst, abs(got - w) / max(abs(w), 1e-300))
     checks += 1
-    if worst > {'tn_tanh64': 2e-12, 'tn_erf64': 1e-8}.get(fn, 4e-15): bad += 1; print('MISMATCH', fn, 'relative error', worst)
+    if worst > {'tn_sin64': 1e-9, 'tn_cos64': 1e-9, 'tn_tanh64': 2e-12, 'tn_erf64': 1e-8}.get(fn, 4e-15): bad += 1; print('MISMATCH', fn, 'relative error', worst)
     else: print(f'{fn}: worst relative error {worst:.1e} over 3000 values')
 
 # 2. every operation: value and gradients
@@ -288,6 +289,105 @@ def torch_colcat():
     return [o.detach().flatten().tolist(), a.grad.flatten().tolist(), b.grad.flatten().tolist()]
 want = wanted('colcat', torch_colcat)
 for nm, g, w in zip(('value', 'grad a', 'grad b'), got, want): check('columns ' + nm, g, w)
+
+# 3f. more than two dimensions, and the pieces of Llama and Qwen models
+def rope_ref(a, p0, theta):
+    T, D = a.shape[-2:]; f = 1.0 / theta ** (torch.arange(0, D, 2, dtype=torch.float64) / D)
+    g = (torch.arange(p0, p0 + T, dtype=torch.float64)[:, None] * f); c, s = torch.cat((g, g), -1).cos().float(), torch.cat((g, g), -1).sin().float()
+    h = torch.cat((-a[..., D // 2:], a[..., :D // 2]), -1); return a * c + h * s
+MORE = [  # name, shape a, shape b, here, in PyTorch
+    ('bmm3', (3, 4, 5), (3, 5, 2), lambda A, a, b: A('tn_matmul', a, b), lambda a, b: a @ b),
+    ('bmm4', (2, 3, 4, 5), (2, 3, 5, 6), lambda A, a, b: A('tn_matmul', a, b), lambda a, b: a @ b),
+    ('bmm_shared', (2, 3, 4, 5), (5, 6), lambda A, a, b: A('tn_matmul', a, b), lambda a, b: a @ b),
+    ('view', (4, 6), None, lambda A, a: A('tn_view', a, 2, 3, 2), lambda a: a.view(2, 3, 2, -1)),
+    ('view_flat', (2, 3, 4), None, lambda A, a: A('tn_view', a, 0, 0, 0), lambda a: a.view(-1)),
+    ('swap_12', (2, 3, 4, 5), None, lambda A, a: A('tn_swap', a, 1, 2), lambda a: a.transpose(1, 2)),
+    ('swap_23', (2, 3, 4, 5), None, lambda A, a: A('tn_swap', a, 2, 3), lambda a: a.transpose(2, 3)),
+    ('swap_03', (2, 3, 4, 5), None, lambda A, a: A('tn_swap', a, 0, 3), lambda a: a.transpose(0, 3)),
+    ('swap_02', (2, 3, 4), None, lambda A, a: A('tn_swap', a, 0, 2), lambda a: a.transpose(0, 2)),
+    ('silu', (4, 6), None, lambda A, a: A('tn_silu', a), lambda a: torch.nn.functional.silu(a)),
+    ('rms', (2, 3, 8), None, lambda A, a: A('tn_rms', a, d2b(1e-6)), lambda a: a * torch.rsqrt(a.pow(2).mean(-1, keepdim=True) + 1e-6)),
+    ('rope', (2, 2, 5, 8), None, lambda A, a: A('tn_rope', a, 0, d2b(10000.0)), lambda a: rope_ref(a, 0, 10000.0)),
+    ('rope_far', (3, 6), None, lambda A, a: A('tn_rope', a, 4000, d2b(1e6)), lambda a: rope_ref(a, 4000, 1e6)),
+    ('rep', (2, 2, 3, 4), None, lambda A, a: A('tn_rep', a, 3), lambda a: a.repeat_interleave(3, dim=1)),
+]
+def more(c, vm):
+    A = Arena(size=1 << 17, vm=vm); ins = []
+    for k, sh in enumerate(c[1:3]):
+        if sh: t = A.tensor(rnd(sh, -2, 2, 80 + k), sh); A('tn_param', t); ins.append(t)
+    o = c[3](A, *ins); sh = [A('tn_dim', o, i) for i in range(A('tn_ndim', o))]
+    l = A('tn_sum', A('tn_mul', o, A.tensor(rnd(sh, -1, 1, 82), sh))); A('tn_backward', l)
+    return [sh, A.read(o)] + [A.read(t, True) for t in ins]
+def torch_more(c):
+    ins = [torch.tensor(rnd(sh, -2, 2, 80 + k)).reshape(sh).requires_grad_() for k, sh in enumerate(c[1:3]) if sh]
+    o = c[4](*ins); (o * torch.tensor(rnd(o.shape, -1, 1, 82)).reshape(o.shape)).sum().backward()
+    return [list(o.shape), o.detach().flatten().tolist()] + [t.grad.flatten().tolist() for t in ins]
+for c in MORE:
+    got = more(c, native is None); want = wanted('more_' + c[0], lambda: torch_more(c))
+    for nm, g, w in zip(('shape', 'value', 'grad a', 'grad b'), got, want): check(f'{c[0]} {nm}', g, w)
+    if native:
+        checks += 1
+        if more(c, True) != got: bad += 1; print('VM and native differ:', c[0])
+print(f'{len(MORE)} operations on blocks and for Llama and Qwen models: values and gradients agree')
+
+# 3g. whole models: Llama and Qwen2 as the transformers library builds them (random weights, 2 layers, shared key and value
+#     heads), saved by it, read back here by name and rebuilt from the operations; two sequences at once
+MV, MD, MF, MH, MK, ML = 40, 24, 48, 4, 2, 2
+ids = [[5, 1, 33, 7, 7, 20, 39], [0, 12, 3, 3, 28, 9, 14]]
+if RECORD:
+    import transformers
+    for kind in ('Llama', 'Qwen2'):
+        torch.manual_seed(9)
+        cfg = getattr(transformers, kind + 'Config')(vocab_size=MV, hidden_size=MD, intermediate_size=MF, num_hidden_layers=ML, num_attention_heads=MH,
+            num_key_value_heads=MK, max_position_embeddings=64, initializer_range=0.4, rms_norm_eps=1e-6, tie_word_embeddings=kind == 'Qwen2',
+            **({'head_dim': MD // MH} if kind == 'Llama' else {}))
+        net = getattr(transformers, kind + 'ForCausalLM')(cfg).eval(); it = torch.tensor(ids)
+        sd = {k: v.contiguous() for k, v in net.state_dict().items() if not (kind == 'Qwen2' and k == 'lm_head.weight')}
+        save_file(sd, os.path.join(HERE, 'data', f'tn_{kind.lower()}.safetensors'))
+        out = net(it).logits; loss = torch.nn.functional.cross_entropy(out[:, :-1].reshape(-1, MV), it[:, 1:].reshape(-1)); loss.backward()
+        th = (getattr(cfg, 'rope_parameters', None) or {}).get('rope_theta', getattr(cfg, 'rope_theta', None))
+        expect[kind] = dict(logits=out.detach().flatten().tolist(), loss=loss.item(), theta=th,
+                            grads={k: p.grad.flatten().tolist() for k, p in net.named_parameters() if 'embed' in k or 'layers.0' in k})
+def whole(kind, vm):
+    data = bytearray(open(os.path.join(HERE, 'data', f'tn_{kind.lower()}.safetensors'), 'rb').read())
+    A = Arena(size=1 << 20, nodes=300, vm=vm); P = {}; B, T, dh = len(ids), len(ids[0]), MD // MH
+    def W(name):
+        if name not in P:
+            nm = bytearray(name.encode())
+            t = run_vm(mod, 'tn_st_load', [Buf(A.m), Buf(data), Buf(nm)], fuel=10**9) if vm else native.call('tn_st_load', [A.m, data, nm])
+            assert t < 1 << 63, name
+            A('tn_param', t); P[name] = t
+        return P[name]
+    lin = lambda h, w: A('tn_matmul', h, A('tn_t', W(w)))
+    qlin = lambda h, w: A('tn_add', lin(h, w + '.weight'), W(w + '.bias')) if kind == 'Qwen2' else lin(h, w + '.weight')
+    rms = lambda h, w: A('tn_mul', A('tn_rms', h, d2b(1e-6)), W(w))
+    heads = lambda h, n: A('tn_rope', A('tn_swap', A('tn_view', h, B, T, n), 1, 2), 0, d2b(float(expect[kind]['theta'])))
+    mask = A.tensor([0.0 if j <= i else -1e9 for i in range(T) for j in range(T)], (T, T)); scale = A.tensor([dh ** -0.5], (1,))
+    x = A('tn_view', A('tn_embed', W('model.embed_tokens.weight'), A.tensor([i for r in ids for i in r], (B * T,), ints=True)), B, T, 0)
+    for l in range(ML):
+        p = f'model.layers.{l}.'; h = rms(x, p + 'input_layernorm.weight')
+        q, k = heads(qlin(h, p + 'self_attn.q_proj'), MH), A('tn_rep', heads(qlin(h, p + 'self_attn.k_proj'), MK), MH // MK)
+        v = A('tn_rep', A('tn_swap', A('tn_view', qlin(h, p + 'self_attn.v_proj'), B, T, MK), 1, 2), MH // MK)
+        att = A('tn_softmax', A('tn_add', A('tn_mul', A('tn_matmul', q, A('tn_swap', k, 2, 3)), scale), mask))
+        o = A('tn_view', A('tn_swap', A('tn_matmul', att, v), 1, 2), B, T, 0)
+        x = A('tn_add', x, lin(o, p + 'self_attn.o_proj.weight')); h = rms(x, p + 'post_attention_layernorm.weight')
+        x = A('tn_add', x, lin(A('tn_mul', A('tn_silu', lin(h, p + 'mlp.gate_proj.weight')), lin(h, p + 'mlp.up_proj.weight')), p + 'mlp.down_proj.weight'))
+    out = lin(rms(x, 'model.norm.weight'), 'model.embed_tokens.weight' if kind == 'Qwen2' else 'lm_head.weight')
+    # the loss: every place but the last guesses the next token; the last one's row is left out by cutting columns of the turned table
+    ot = A('tn_swap', A('tn_view', A('tn_swap', out, 1, 2), B * MV, 0, 0), 0, 1)                                     # (T x B*MV)
+    cut = A('tn_t', A('tn_cols', A('tn_t', ot), 0, T - 1)); rows = A('tn_view', cut, (T - 1) * B, 0, 0)              # T-1 places, both sequences
+    loss = A('tn_xent', rows, A.tensor([ids[b][t + 1] for t in range(T - 1) for b in range(B)], ((T - 1) * B,), ints=True))
+    A('tn_backward', loss)
+    return A.read(out), A.read(loss), {k: A.read(t, True) for k, t in P.items()}
+for kind in ('Llama', 'Qwen2'):
+    got = whole(kind, native is None); want = expect[kind]
+    check(f'{kind}: output', got[0], want['logits'], rtol=2e-4, atol=2e-4); check(f'{kind}: loss', got[1], [want['loss']], rtol=2e-5)
+    for k, w in want['grads'].items(): check(f'{kind}: gradient of {k}', got[2][k], w, rtol=1e-3, atol=2e-5)
+    err = max(abs(g - w) for g, w in zip(got[0], want['logits']))
+    print(f"{kind} model from the transformers library: loss {got[1][0]:.5f} against {want['loss']:.5f}, largest difference in the output {err:.1e}, {len(want['grads'])} gradients agree")
+if native:
+    checks += 1
+    if whole('Qwen2', True)[0] != whole('Qwen2', False)[0]: bad += 1; print('VM and native differ: Qwen2')
 
 # 4. a network trained for 200 steps: the same start, the same data, the same learning rate as PyTorch
 N, H, STEPS, LR = 90, 16, 200, 0.5

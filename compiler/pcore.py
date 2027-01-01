@@ -34,7 +34,14 @@ SYS_HW = ('rdtsc', 'cli', 'sti', 'hlt')
 VECS = {'vadd8': (3, 0, 0, 1), 'vadd16': (3, 0, 0, 2), 'vadd32': (3, 0, 0, 4), 'vadd64': (3, 0, 0, 8),
         'vsub8': (3, 0, 0, 1), 'vsub16': (3, 0, 0, 2), 'vsub32': (3, 0, 0, 4), 'vsub64': (3, 0, 0, 8),
         'vand': (3, 0, 0, 1), 'vor': (3, 0, 0, 1), 'vxor': (3, 0, 0, 1), 'vminu8': (3, 0, 0, 1), 'vmaxu8': (3, 0, 0, 1),
-        'vcopy': (2, 0, 0, 1), 'vfill8': (1, 1, 0, 1), 'vsum8': (1, 0, 1, 1), 'veq': (2, 0, 1, 1), 'vfind8': (1, 1, 1, 1)}
+        'vcopy': (2, 0, 0, 1), 'vfill8': (1, 1, 0, 1), 'vsum8': (1, 0, 1, 1), 'veq': (2, 0, 1, 1), 'vfind8': (1, 1, 1, 1),
+        # f32 elements (Prism). Element by element they give what f32add .. f32div give, one NaN included.
+        'vf32add': (3, 0, 0, 4), 'vf32sub': (3, 0, 0, 4), 'vf32mul': (3, 0, 0, 4), 'vf32div': (3, 0, 0, 4),
+        'vf32scal': (2, 1, 0, 4),                             # D[i] = A[i] * x
+        'vf32axpy': (2, 1, 0, 4),                              # D[i] = D[i] + x * A[i]: the product is rounded, then the sum
+        # R is one f32 (4 bytes). Eight running sums, element i into sum i mod 8, each from +0.0; then
+        # ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7)). That order is the language, so every machine gives the same bits.
+        'vf32dot': (3, 0, 0, 4), 'vf32sum': (2, 0, 0, 4)}
 VECOPS = list(VECS)
 # bare-metal AArch64 forms (kind 'hw'): need !hw, only the bare-metal AArch64 target accepts them.
 # (op, result type, operands): 'sysreg' = named register, 'i' = integer operand, 'b' = buf operand, 'fn' = function name
@@ -89,9 +96,10 @@ class Sig:
 
 
 class Region:
-    """a fixed memory region: kind 'static' (zeroed program data) or 'mmio' (device memory at a physical base, needs !hw)"""
-    def __init__(self, kind, name, size, base=0):
-        self.kind, self.name, self.size, self.base = kind, name, size, base
+    """a fixed memory region: kind 'static' (program data: zeroed, or starting with the bytes `init`, which then fill it) or 'mmio'
+    (device memory at a physical base, needs !hw)"""
+    def __init__(self, kind, name, size, base=0, init=None):
+        self.kind, self.name, self.size, self.base, self.init = kind, name, size, base, init
 
 
 class SigT:
@@ -286,14 +294,27 @@ def expand_sugar(lines):
     return out
 
 
+class BufSlot(PError):
+    """no register pair is free for a buf in function number fn"""
+    def __init__(self, msg, fn): super().__init__(msg); self.fn = fn
+
+
+FORCE_LOW = ()                                 # for tests: number these functions bufs first from the start
+
+
 def parse(src):
+    low = set(FORCE_LOW)                       # functions whose bufs did not find room in the registers: numbered again, bufs first
     try:
-        return _parse(src)
+        while True:
+            try: return _parse(src, low)
+            except BufSlot as e:
+                if e.fn in low: raise PError(str(e))
+                low.add(e.fn)
     except (IndexError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise PError(f"malformed program ({type(e).__name__}): a statement is incomplete or has the wrong shape; check the line against the grammar in the AI quickstart")
 
 
-def _parse(src):
+def _parse(src, low=()):
     mod, pending = Module(), []
     lines = [(n, tokens(l)) for n, l in enumerate(src.splitlines(), 1)]
     lines = expand_sugar(expand_narrow([(n, t) for n, t in lines if t]))
@@ -304,6 +325,10 @@ def _parse(src):
         if t[0] == 'import':
             s, _ = parse_sig(t, n, 'import')
             mod.imports.append(s)
+        elif t[0] == 'static' and len(t) == 4 and t[2] == 'hex':
+            if not re.fullmatch(r'([0-9a-fA-F]{2})+', t[3]): raise PError(f"line {n}: static NAME hex: two hex digits for each byte")
+            if mod.region(t[1]) is not None: raise PError(f"line {n}: duplicate region '{t[1]}'")
+            d = bytes.fromhex(t[3]); mod.regions.append(Region('static', t[1], len(d), 0, d))
         elif t[0] == 'static':
             if len(t) != 3 or not re.fullmatch(r'(0x[0-9a-fA-F]+|\d+)', t[2]) or not (0 < int(t[2], 0) <= 1 << 30):
                 raise PError(f"line {n}: static needs: static NAME SIZE (1 byte to 1 GiB)")
@@ -341,12 +366,24 @@ def _parse(src):
     fi = -1
     sym = scopes = None
     nslots = 0
+    params = False
 
     def declare(name, ty, n):
         nonlocal nslots
         need = 2 if ty == 'b' else 1
+        if fi in low and cur is not None and not params:
+            # bufs take the lowest free pair of registers, numbers stay out of the registers while there is room elsewhere
+            used = {s + d for s, y in sym.values() for d in range(2 if y == 'b' else 1)}
+            free = [s for s in range(MAXSLOT) if s not in used]
+            if ty == 'b': at = next((s for s in free if s + 1 in free and s + 1 < MAXREG), None)
+            else: at = next((s for s in free if s >= MAXREG), free[-1] if free else None)
+            if at is None:
+                raise PError(f"line {n}: " + ("too many bufs live at once: a buf must be among the first 10 live values, so five at most (end a block or reuse a name)" if ty == 'b'
+                                              else f"too many live values (max {MAXSLOT}); end a block or reuse a name"))
+            sym[name] = (at, ty); scopes[-1].append(name); cur.decls.append((at, name, n))
+            return at
         if ty == 'b' and nslots + 2 > MAXREG:
-            raise PError(f"line {n}: a buf must be among the first {MAXREG} live values (declare it earlier or end a block)")
+            raise BufSlot(f"line {n}: a buf must be among the first {MAXREG} live values (declare it earlier or end a block)", fi)
         if nslots + need > MAXSLOT:
             raise PError(f"line {n}: too many live values (max {MAXSLOT}); end a block or reuse a name")
         sym[name] = (nslots, ty)
@@ -395,8 +432,10 @@ def _parse(src):
             fi += 1
             cur = mod.funcs[fi]
             sym, scopes, nslots = {}, [[]], 0
+            params = True
             for nm, ty in zip(pending[fi], cur.params):
                 declare(nm, ty, n)
+            params = False
             blocks = []
             continue
         if cur is None:
@@ -654,6 +693,8 @@ def verify(mod, grant=None):
         for r in mod.regions:
             if r.kind not in ('static', 'mmio') or not (0 < r.size <= 1 << 30) or not (0 <= r.base < 1 << 64):
                 raise PError(f"region {r.name}: bad kind or size")
+            if r.init is not None and (r.kind != 'static' or len(r.init) != r.size):
+                raise PError(f"region {r.name}: its contents do not fill it")
         for S in mod.sigs:
             for m in S.members:
                 F = mod.funcs[m]
@@ -1015,7 +1056,7 @@ def encode(mod):
     if v2:
         out += uvar(len(mod.regions))
         for r in mod.regions:
-            out += bytes([0 if r.kind == 'static' else 1]) + uvar(len(r.name)) + r.name.encode() + uvar(r.size) + uvar(r.base)
+            out += bytes([2 if r.init is not None else 0 if r.kind == 'static' else 1]) + uvar(len(r.name)) + r.name.encode() + uvar(r.size) + uvar(r.base) + (r.init or b'')
         out += uvar(len(mod.sigs))
         for S in mod.sigs:
             out += uvar(len(S.name)) + S.name.encode() + bytes([len(S.params)]) + bytes(1 if t == 'b' else 0 for t in S.params)
@@ -1132,10 +1173,14 @@ def decode(buf):
             n, p = rvar(buf, p)
             for _ in range(n):
                 kind = buf[p]; p += 1
-                if kind > 1: raise PError("bad region kind")
+                if kind > 2: raise PError("bad region kind")
                 ln, p = rvar(buf, p); name = buf[p:p + ln].decode(); p += ln
                 size, p = rvar(buf, p); base, p = rvar(buf, p)
-                mod.regions.append(Region('static' if kind == 0 else 'mmio', name, size, base))
+                init = None
+                if kind == 2:
+                    init = bytes(buf[p:p + size]); p += size
+                    if len(init) != size: raise PError("a static's contents are cut short")
+                mod.regions.append(Region('mmio' if kind == 1 else 'static', name, size, base, init))
             n, p = rvar(buf, p)
             for _ in range(n):
                 ln, p = rvar(buf, p); name = buf[p:p + ln].decode(); p += ln
@@ -1167,7 +1212,7 @@ def run_vm(mod, name, args, host=None, fuel=10_000_000, depth_limit=200, hook=No
     plans = {}
     if not hasattr(mod, 'vm_regions') or len(mod.vm_regions) != len(mod.regions):
         mk = host.get('__mmio__', lambda r: bytearray(r.size))
-        mod.vm_regions = [bytearray(r.size) if r.kind == 'static' else mk(r) for r in mod.regions]
+        mod.vm_regions = [bytearray(r.init or r.size) if r.kind == 'static' else mk(r) for r in mod.regions]
     threads = {}
     if 'thread.spawn' not in host:           # the VM runs a spawned task to completion at once: a valid serialisation
         def _spawn(h, a, b):
@@ -1344,6 +1389,19 @@ def vec_op(op, bufs, x):
         b = bufs[0]; i = bytes(b.mem[b.off:b.off + b.n]).find(bytes([x & 0xFF])); return b.n if i < 0 else i
     if op == 'veq':
         a, b = bufs; return int(a.n == b.n and a.mem[a.off:a.off + a.n] == b.mem[b.off:b.off + b.n])
+    if op in ('vf32dot', 'vf32sum'):
+        d, a = bufs[0], bufs[1]
+        b = bufs[2] if op == 'vf32dot' else a
+        if d.n != 4 or b.n != a.n or a.n % 4:
+            raise PTrap("vector length mismatch")
+        A = struct.unpack(f'<{a.n // 4}I', bytes(a.mem[a.off:a.off + a.n]))
+        B = struct.unpack(f'<{a.n // 4}I', bytes(b.mem[b.off:b.off + b.n]))
+        s8 = [0] * 8
+        for i in range(len(A)):
+            s8[i % 8] = _f32alu('f32add', s8[i % 8], _f32alu('f32mul', A[i], B[i]) if op == 'vf32dot' else A[i])
+        ad = lambda u, v: _f32alu('f32add', u, v)
+        r = ad(ad(ad(s8[0], s8[4]), ad(s8[2], s8[6])), ad(ad(s8[1], s8[5]), ad(s8[3], s8[7])))
+        d.mem[d.off:d.off + 4] = struct.pack('<I', r); return 0
     d = bufs[0]
     if op == 'vfill8':
         d.mem[d.off:d.off + d.n] = bytes([x & 0xFF]) * d.n; return 0
@@ -1356,6 +1414,18 @@ def vec_op(op, bufs, x):
         raise PTrap("vector length is not a multiple of the element size")
     if op == 'vcopy':
         a = bufs[1]; d.mem[d.off:d.off + d.n] = bytes(a.mem[a.off:a.off + a.n]); return 0
+    if op.startswith('vf32'):
+        n = d.n // 4
+        A = struct.unpack(f'<{n}I', bytes(bufs[1].mem[bufs[1].off:bufs[1].off + d.n]))
+        if op == 'vf32scal':
+            out = [_f32alu('f32mul', u, x) for u in A]
+        elif op == 'vf32axpy':
+            D = struct.unpack(f'<{n}I', bytes(d.mem[d.off:d.off + d.n]))
+            out = [_f32alu('f32add', v, _f32alu('f32mul', x, u)) for u, v in zip(A, D)]
+        else:
+            B = struct.unpack(f'<{n}I', bytes(bufs[2].mem[bufs[2].off:bufs[2].off + d.n]))
+            out = [_f32alu('f' + op[2:], u, v) for u, v in zip(A, B)]
+        d.mem[d.off:d.off + d.n] = struct.pack(f'<{n}I', *out); return 0
     a, b = bufs[1], bufs[2]
     A, B = bytes(a.mem[a.off:a.off + a.n]), bytes(b.mem[b.off:b.off + b.n])
     out = bytearray(d.n)

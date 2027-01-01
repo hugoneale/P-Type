@@ -36,8 +36,18 @@ FUNC1 = {'bswap32', 'bswap64', 'popcnt', 'fsqrt', 'itof', 'ftoi', 'f32sqrt', 'ft
 WIDTH = {'u8': ('8', ''), 'u16': ('16', ''), 'u32': ('32', ''), 'u64': ('64', ''), 'i64': ('64', ''),
          'i8': ('8', 's'), 'i16': ('16', 's'), 'i32': ('32', 's')}
 COMPOUND = {'+=': '+', '-=': '-', '*=': '*', '/=': '/', '%=': '%', '&=': '&', '|=': '|', '^=': '^', '<<=': '<<', '>>=': '>>'}
-TOK = re.compile(r"\s*(0x[0-9a-fA-F]+|\d+|u<=|u>=|u<|u>|<<=|>>=|[-+*/%&|^]=|<<|>>|==|!=|<=|>=|[A-Za-z_$][\w.$]*|[-+*/%&|^~()\[\],<>=])")
-OPCH = re.compile(r'[+*/%&|^~()\[\]<>!]|(?<=[\w)\]])-|-(?=\s)')
+# a float literal: 0.5  1e-3  2.5e+10f  1.0f32  3f32. Its sign of the exponent is no operation, and its point no field.
+FLT = r"\d+\.\d*(?:[eE][-+]?\d+)?(?:f32|f)?|\d+[eE][-+]?\d+(?:f32|f)?|\d+f32"
+FLTAT = re.compile(r"(?<![\w.$])(?:" + FLT + ")")
+TOK = re.compile(r"\s*(0x[0-9a-fA-F]+|" + FLT + r"|\d+|u<=|u>=|u<|u>|<<=|>>=|[-+*/%&|^]=|<<|>>|==|!=|<=|>=|[A-Za-z_$][\w.$]*|[-+*/%&|^~()\[\],<>=])")
+_OPCH = re.compile(r'[+*/%&|^~()\[\]<>!]|(?<=[\w)\]])-|-(?=\s)')
+
+
+class OPCH:
+    """Does the text have something only the compact form writes? Float literals are looked past."""
+    @staticmethod
+    def search(text):
+        return _OPCH.search(FLTAT.sub('0', text))
 
 
 def lex(s, n):
@@ -112,7 +122,7 @@ class P:
         if x == '-':
             self.take()
             y = self.peek()
-            if y is not None and re.match(r'^(0x[0-9a-fA-F]+|\d+)$', y):
+            if y is not None and re.match(r'^(0x[0-9a-fA-F]+|\d+|' + FLT + ')$', y):
                 self.take(); return ('v', '-' + y)
             return ('op', f'sub 0 {self.val(self.unary())}')
         if x == '~':
@@ -135,7 +145,7 @@ class P:
 
     def atom(self):
         x = self.take()
-        if re.match(r'^(0x[0-9a-fA-F]+|\d+)$', x):
+        if re.match(r'^(0x[0-9a-fA-F]+|\d+|' + FLT + ')$', x):
             return ('v', x)
         if not re.match(r'^[A-Za-z_$]', x):
             raise PError(f"line {self.n}: unexpected '{x}' in a compact expression")
@@ -169,7 +179,7 @@ def fn_line(s):
     t = s.split()
     out, ret = t[:2], False
     for x in t[2:]:
-        if ret or x == '->' or x.startswith('!'):
+        if ret or x == '->' or x.startswith('!') or x in ('isr', 'esr'):     # isr, esr: the marks of an interrupt function
             ret = ret or x == '->'
             out.append(x); continue
         if ':' not in x:
@@ -256,6 +266,11 @@ def lower(s, n):
             p = P(lex(idx, n), n, out, temps); ix = p.val(p.expr())
             if op != '=':
                 cur = P([], n, out, temps).emit(None, f'ld{w} {buf} {ix}')
+                if len(temps) > 1: temps[1].discard(ix)          # the store below reads the index again: its temporary is
+                if cur == ix:                                    # not free yet, and the value read may not take its place
+                    out.pop(); temps[0] = max(temps[0], int(ix[2:]) + 1) if re.match(r'^_t\d+$', ix) else temps[0]
+                    cur = f'_t{temps[0]}'; temps[0] += 1
+                    out.append(f'{cur} = ld{w} {buf} {ix}')
                 rhs = f'{cur} {COMPOUND[op]} ({rhs})'
             q = P(lex(rhs, n), n, out, temps); v = q.val(q.expr())
             if q.peek() is not None: raise PError(f"line {n}: unexpected '{q.peek()}' in the stored value")

@@ -73,7 +73,7 @@ An access traps unless `i < len / element size`. Constant indexes are checked on
 `call @mod.name args` calls an import. The caller must declare every capability the callee needs.
 
 ## Scoping
-A name first assigned inside a block (`if`, `else`, `loop`, `for`, `while`) ends at that block's `end`. The parser frees its slot for reuse. There are at most 24 live values per function, and every `buf` must be among the first 10.
+A name first assigned inside a block (`if`, `else`, `loop`, `for`, `while`) ends at that block's `end`. The parser frees its slot for reuse. There are at most 24 live values per function. A `buf` counts as two, and must sit in the first 10 slots, so at most five bufs live at once. It may be declared anywhere: when the first ten are taken, the parser numbers the function again with its bufs first.
 
 ## Traps
 Out-of-bounds access, bad slice, divide by zero, `assert`, `trap`, and stack exhaustion stop the task: the VM raises `PTrap`, native x86-64 executes `ud2` (SIGILL), AArch64 `brk` (SIGTRAP). The kernel decides what happens to the task.
@@ -122,6 +122,19 @@ as a function. Any other name followed by `(` is a call.
 **Order and safety.** Operands are evaluated left to right, so a load on the left sees memory as it
 was before a call on the right. Every load and store is bounds-checked exactly as in the core form.
 Temporaries are reused within a statement, so a long expression does not use up the 24 live values.
+
+**Texts and characters.** `'a'` is the number of the character, `"abc"` is a `buf` over those bytes, in any
+place that takes one: `say("ready\n")`, `len("abc")`, `"0123456789abcdef"[d]`. A text holds UTF-8 with no zero at its
+end; the escapes are `\n \t \r \0 \\ \" \'` and `\xHH`. An empty text is an error. Equal texts are one region, and that
+region is an ordinary `static`: writing to it changes it for every use. A text becomes a buf on a line before its
+statement, so inside `while` conditions and loops it costs one address, not a copy.
+
+| written | core form |
+|---|---|
+| `c = 'a'` | `c = 97` |
+| `r = say("ok")` | `_q0 = static _T…` / `r = call say _q0`, and `static _T… hex 6f6b` |
+| `static GREETING "hello"` | `static GREETING hex 68656c6c6f` |
+| `static LOGO embed "logo.bin"` | the bytes of that file; read by `p`, not by `pc` |
 
 **Mixing.** Core-form lines are recognised and left alone, so old code and new code mix in one
 function. The libraries in `lib/` stay in the core form because the self-hosted compiler reads them.
@@ -201,7 +214,7 @@ Every case is a comparison chain; there is no fall-through.
 table SQUARES 0 1 4 9 16 25 36 49
 bytes GREETING "hello"
 ```
-`table` defines `fn SQUARES i:i64 -> i64`; an out-of-range index **traps**. `bytes` does the same per byte and adds the constant `GREETING.len`. Tables compile to a balanced comparison tree (log2 n branches). That is honest and fast enough for small data; for big data pass a `buf` in instead. Real read-only data sections are on the roadmap.
+`table` defines `fn SQUARES i:i64 -> i64`; an out-of-range index **traps**. `bytes` does the same per byte and adds the constant `GREETING.len`. Tables compile to a balanced comparison tree (log2 n branches). That is honest and fast enough for small data; for more data use a `static` with contents (below), whose reads are plain loads.
 
 ## Modules: use
 ```text
@@ -295,7 +308,7 @@ fn bump n:i64 -> i64
   ret v
 endfn
 ```
-A region is just a buf with a fixed address, so globals add no new kind of pointer and no new verifier rule beyond "the region exists". The loader places each region (native code carries an 8-byte address slot per use that the loader fills).
+A region is just a buf with a fixed address, so globals add no new kind of pointer and no new verifier rule beyond "the region exists". `static NAME hex 68656c6c6f` is a region of that many bytes which starts with them instead of zeros; a program built by `pc` carries the bytes behind its code and copies them into place when it starts. The loader places each region (native code carries an 8-byte address slot per use that the loader fills).
 
 ## Direct hardware access (needs `!hw`)
 | form | meaning |
@@ -350,6 +363,13 @@ Whole-buffer operations, checked once, then run with SIMD:
 | `vadd8 D A B` (`16 32 64`), `vsub8 ...`, `vand` `vor` `vxor`, `vminu8` `vmaxu8` | D[i] = A[i] op B[i] per element |
 | `vcopy D A`, `vfill8 D V` | copy, fill with a byte |
 | `x = vsum8 A`, `x = veq A B`, `x = vfind8 A V` | sum of bytes; 1 if equal; index of the first byte V (or len) |
+| `vf32add D A B`, `vf32sub`, `vf32mul`, `vf32div` | f32 elements: D[i] = A[i] op B[i], the bits `f32add` .. `f32div` give |
+| `vf32scal D A x`, `vf32axpy D A x` | D[i] = A[i] * x; D[i] = D[i] + x * A[i] (the product is rounded, then the sum: no fused multiply-add) |
+| `vf32dot R A B`, `vf32sum R A` | R, a buf of 4 bytes, gets the sum of A[i] * B[i], or of A[i] |
+The order of a sum is part of the language, so `vf32dot` and `vf32sum` give the same bits on every machine: eight running sums that
+start at +0.0, element i added to sum i mod 8, then ((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7)). That is the order two SSE
+or NEON registers add in, and one AVX register. Every NaN that comes out of an f32 operation is `0x7FC00000`.
+
 They **trap** if lengths differ, if the length is not a multiple of the element size, or if a source **partially** overlaps the destination (an exact overlap, `vadd8 d d b`, is fine). So there is no aliasing surprise and no undefined case. x86-64 runs them with SSE2 (`compiler/rt/x86_64.asm`); AArch64 and RISC-V use scalar assembly loops for now (NEON and RVV are next). Per-element SIMD values (vector registers in slots) are not in the language yet.
 
 ## Function pointers

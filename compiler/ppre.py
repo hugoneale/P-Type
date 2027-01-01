@@ -12,11 +12,68 @@
   design ... enddesign          dP block, extracted (not part of the P program)
   claim Name f:8 end / know BUF Name BASE at=T src=S conf=C epi=E f=V     contract types: see pcon.py
 """
-import os, re, shlex
+import hashlib, os, re, shlex
 import pexpr, pmo, pcon
 from pcore import PError
 
 STD = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'std')
+
+
+# ---- text and characters: "abc" and 'a' are taken out of a line before anything else looks at it, so no later step meets a blank, a
+# comma or a ; inside them. A character becomes its number. A text becomes a buf, _q0, _q1 .., set just before the line from a static that
+# starts with these bytes; the same text is the same static everywhere. The core form of such a static is `static NAME hex 616263`.
+TEXTS = {}                                 # bytes -> name of the static that holds them
+ESC = {'n': 10, 't': 9, 'r': 13, '0': 0, '\\': 92, '"': 34, "'": 39}
+
+
+def _quoted(s, i, n):
+    """the bytes of the quoted text that begins at s[i], and where it ends"""
+    q, j, out = s[i], i + 1, bytearray()
+    while True:
+        if j >= len(s): raise PError(f"line {n}: a text with no closing {q}")
+        c = s[j]
+        if c == q: return bytes(out), j + 1
+        if c != '\\':
+            out += c.encode(); j += 1; continue
+        e = s[j + 1:j + 2]
+        if e == 'x' and re.fullmatch(r'[0-9a-fA-F]{2}', s[j + 2:j + 4]):
+            out.append(int(s[j + 2:j + 4], 16)); j += 4
+        elif e in ESC and e: out.append(ESC[e]); j += 2
+        else: raise PError(f"line {n}: \\{e} means nothing in a text (have \\n \\t \\r \\0 \\\\ \\\" \\' \\xHH)")
+
+
+def text_name(data):
+    if data not in TEXTS: TEXTS[data] = '_T' + hashlib.sha256(data).hexdigest()[:12]
+    return TEXTS[data]
+
+
+def literals(raw, n, dirname='.'):
+    """None when the line has no text or character; else (the lines to put before it, the line without them)"""
+    if '"' not in raw and "'" not in raw: return None
+    first = raw.split(None, 1)[:1]
+    if first in (['bytes'], ['use'], ['import'], ['pragma']): return None
+    out, pre, i, hit, own = '', [], 0, False, None
+    if first == ['static']: own = re.match(r'\s*static\s+\S+\s+(embed\s+)?(?=")', raw)
+    while i < len(raw):
+        c = raw[i]
+        if c == ';': break
+        if c not in '"\'':
+            out += c; i += 1; continue
+        data, i = _quoted(raw, i, n); hit = True
+        if c == "'":
+            if len(data) != 1: raise PError(f"line {n}: '' holds one character")
+            out += str(data[0]); continue
+        if own:
+            if own.group(1):
+                path = os.path.join(dirname, data.decode())
+                if not os.path.exists(path): raise PError(f"line {n}: embed: no file {data.decode()}")
+                data = open(path, 'rb').read(); out = re.sub(r'\s*embed\s*$', ' ', out)
+            if not data: raise PError(f"line {n}: an empty text has no place in memory")
+            out += 'hex ' + data.hex(); continue
+        if not data: raise PError(f"line {n}: an empty text has no place in memory")
+        nm = f'_q{len(pre)}'
+        pre.append(f'{nm} = static {text_name(data)}'); out += nm
+    return (pre, out) if hit else None
 
 
 def _strip(line):
@@ -99,6 +156,10 @@ def expand(src, ctx, alias=None, fname='<input>'):
     sw = []
     while i < len(lines):
         raw = lines[i]; i += 1; n, out.curtext = meta[i - 1]; out.cur = n
+        lit = literals(raw, n, os.path.dirname(fname) or '.')
+        if lit is not None:
+            new = lit[0] + [lit[1]]
+            lines[i:i] = new; meta[i:i] = [(n, meta[i - 1][1])] * len(new); continue
         s = _strip(raw)
         if not s:
             continue
@@ -496,7 +557,7 @@ def rewrite_calls(text, aliases):
 
 def preprocess(src, root='.', search=(), path='<input>'):
     """returns (core P text, designs list, dependency paths)"""
-    ctx = Ctx(root, list(search)); DEVICES.clear(); pmo.reset()
+    ctx = Ctx(root, list(search)); DEVICES.clear(); pmo.reset(); TEXTS.clear()
     text = expand(src, ctx, None, path)
     aliases = {m.group(1) for m in re.finditer(r'^\s*([A-Za-z_]\w*)__', text, re.M)} | {k[1] for k in ctx.loaded}
     text = rewrite_calls(text, aliases)
@@ -506,7 +567,8 @@ def preprocess(src, root='.', search=(), path='<input>'):
         if line.startswith('import '):
             if line not in seen: seen.add(line); imps.append(line); io.append(org)
         else: rest.append(line); ro.append(org)
-    r = Text('\n'.join(imps + rest) + '\n'); r.origins = io + ro
+    texts = [f'static {nm} hex {data.hex()}' for data, nm in TEXTS.items()]
+    r = Text('\n'.join(imps + rest + texts) + '\n'); r.origins = io + ro + [(ro or io)[-1]] * len(texts)
     return r, ctx.designs, ctx.deps
 
 

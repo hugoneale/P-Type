@@ -66,6 +66,10 @@ def agree(body, what):
 
 # 1. fixpoint
 src = open(PC).read()
+D = os.path.join(ROOT, 'selfhost', 'pc')
+parts = [l.split()[0] for l in open(os.path.join(D, 'PARTS')) if l.strip() and not l.startswith('#')]
+check(sorted(parts) == sorted(f for f in os.listdir(D) if f.endswith('.p')), 'PARTS names every part of the compiler')
+check(''.join(open(os.path.join(D, f)).read() for f in parts) == src, 'selfhost/pc.p is its parts joined (selfhost/join.sh)')
 seed = open(SEED, 'rb').read()
 rc, out, err = compile_with(SEED, src)
 check(rc == 0 and out == seed, 'seed compiles pc.p to itself (%d, %d vs %d bytes) %s' % (rc, len(out), len(seed), err))

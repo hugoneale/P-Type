@@ -99,7 +99,13 @@ def build(mod, info, exc='exc_handler', entry='main'):
     # statics follow the code, mmio regions keep their physical base
     cur = (code_end + 0xFFF) & ~0xFFF
     data_start, addr_of = cur, {}
+    tail = bytearray()                          # statics with contents come first: their bytes are part of the image, the rest is zeroed
     for ri, r in enumerate(mod.regions):
+        if r.init:
+            addr_of[ri] = cur + len(tail); tail += r.init + bytes(-len(r.init) % 16)
+    cur += len(tail); zero_start = cur
+    for ri, r in enumerate(mod.regions):
+        if r.init: continue
         if r.kind == 'static':
             addr_of[ri] = cur
             cur = (cur + r.size + 15) & ~15
@@ -130,10 +136,12 @@ def build(mod, info, exc='exc_handler', entry='main'):
     a.mov_imm(1, 3 << 20); a.msr('cpacr_el1', 1); a.e(0xD5033FDF)   # FP/SIMD on, isb
     a.mov_imm(1, stack_top); a.e(0x9100003F)                   # mov sp, x1
     a.mov_imm(1, IMG_BASE + VEC_OFF); a.msr('vbar_el1', 1); a.e(0xD5033FDF)
-    a.mov_imm(1, data_start); a.mov_imm(2, data_end)
+    a.mov_imm(1, zero_start); a.mov_imm(2, data_end)
+    a.e(0xEB000000 | (2 << 16) | (1 << 5) | 31); a.bcond(2, 'zeroed')
     a.label('zero'); a.e(0xA8810000 | (31 << 10) | (1 << 5) | 31)   # stp xzr, xzr, [x1], #16
     a.e(0xEB000000 | (2 << 16) | (1 << 5) | 31)               # cmp x1, x2
     a.bcond(3, 'zero')                                        # b.lo zero
+    a.label('zeroed')
     a.mov_imm(1, cell); a.e(str_(19, 1, 0))                   # remember the device tree address
     a.bl_abs(fn_addr[entry])
     a.label('hang'); a.e(0xD503207F); a.b('hang')             # wfi; b hang
@@ -178,4 +186,5 @@ def build(mod, info, exc='exc_handler', entry='main'):
     out[CODE_OFF:] = img
     layout = dict(base=IMG_BASE, code=IMG_BASE + CODE_OFF, code_end=code_end, data_start=data_start, data_end=data_end,
                   stack_top=stack_top, dataend=dataend, regions={mod.regions[ri].name: v for ri, v in addr_of.items()})
+    if tail: out += bytes(data_start - IMG_BASE - len(out)) + tail
     return bytes(out), fn_addr, layout

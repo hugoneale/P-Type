@@ -96,6 +96,7 @@ class Native:
         self.regions = []
         for r in mod.regions:
             m = mmap.mmap(-1, (r.size + 4095) // 4096 * 4096, prot=3)          # page aligned, zeroed
+            if r.init: m[:r.size] = r.init
             self.regions.append(m)
         for at, ri in px86.compile_module.regions:
             self.mm[at:at + 8] = struct.pack('<Q', ctypes.addressof(ctypes.c_char.from_buffer(self.regions[ri])))
@@ -309,6 +310,13 @@ def main(argv):
         if o: open(o, 'w').write(str(text))
         else: sys.stdout.write(str(text))
         return 0
+    if cmd == 'raise':    # p raise FILE [-o OUT] : core P-Type to the compact form (compiler/praise.py); tools/raise_check.py proves it
+        import praise
+        t = praise.raise_text(open(rest[0]).read())
+        o = rest[rest.index('-o') + 1] if '-o' in rest else None
+        if o: open(o, 'w').write(t)
+        else: sys.stdout.write(t)
+        return 0
     if cmd == 'fmt':
         t = fmt(open(rest[0]).read())
         if flag('-w'): open(rest[0], 'w').write(t)
@@ -405,7 +413,7 @@ def main(argv):
             regs = getattr(be.compile_module, 'regions', [])
             open(out, 'wb').write(code)
             open(out + '.map', 'w').write(''.join(f'fn {n} {o}\n' for n, o in offs.items()) + ''.join(f'limit {o}\n' for o in be.compile_module.patches)
-                                          + ''.join(f'region {o} {mod.regions[r].size} {mod.regions[r].kind} {mod.regions[r].base:#x}\n' for o, r in regs))
+                                          + ''.join(f'region {o} {mod.regions[r].size} {mod.regions[r].kind} {mod.regions[r].base:#x}' + (f' hex {mod.regions[r].init.hex()}' if mod.regions[r].init else '') + '\n' for o, r in regs))
             open(out + '.pbin', 'wb').write(encode(mod)); print(f'wrote {out}: {len(code)} bytes {tgt} + {out}.map + {out}.pbin (portable)')
         else:
             print(f'unknown target {tgt!r}; see: p targets'); return 1

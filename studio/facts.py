@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(ROOT, 'compiler'))
 
 # stage, title, what it does, files. `protected`: an agent may not change it together with anything else (prove.py).
 PARTS = [
-    ('lower', 'Lowering', 'Every sister language becomes core P-Type', ['ppre.py', 'pexpr.py', 'pcon.py', 'pmo.py']),
+    ('lower', 'Lowering', 'Every sister language becomes core P-Type', ['ppre.py', 'pexpr.py', 'praise.py', 'pcon.py', 'pmo.py']),
     ('verify', 'Verifier', 'Parses, then checks types, bounds and capabilities. The one part everything trusts.', ['pcore.py']),
     ('optimise', 'Optimiser', 'Tidies, inlines, and picks settings per function', ['popt.py', 'plearn.py', 'ptune.py']),
     ('x86_64', 'x86-64', 'PCs and servers', ['px86.py', 'prt.py']),

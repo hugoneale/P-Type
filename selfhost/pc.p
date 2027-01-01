@@ -53,6 +53,23 @@ const K_UREM 0x6d657275
 const K_BSWAP32 0x32337061777362
 const K_BSWAP64 0x34367061777362
 const K_POPCNT 0x746e63706f70
+const K_FADD 0x64646166
+const K_FSUB 0x62757366
+const K_FMUL 0x6c756d66
+const K_FDIV 0x76696466
+const K_FSQRT 0x7472717366
+const K_ITOF 0x666f7469
+const K_FTOI 0x696f7466
+const K_FEQ 0x716566
+const K_FLT 0x746c66
+const K_FLE 0x656c66
+const K_F32ADD 0x646461323366
+const K_F32SUB 0x627573323366
+const K_F32MUL 0x6c756d323366
+const K_F32DIV 0x766964323366
+const K_F32SQRT 0x74727173323366
+const K_FTOF32 0x3233666f7466
+const K_F32TOF 0x666f74323366
 const K_EQ 0x7165
 const K_NE 0x656e
 const K_LT 0x746c
@@ -117,6 +134,7 @@ const K_AXCHG 0x6768637861
 const K_ACAS 0x73616361
 const K_USER 0x72657375
 const K_MAP 0x70616d
+const K_HEX 0x786568
 ; ---------------------------------------------------------------- layout
 const CODEVA 0x400000
 const DATAVA 0x10000000
@@ -199,21 +217,26 @@ const VMAPFD 60
 ; loops only one of INLMIN statements, where a copy is about as long as a call
 const INLMAX 24
 const INLMIN 8
-; capacities: 16 MiB of source, 16 MiB of code (a bare image may fill 15 of them), 8000 functions, 16000 constants, 2000 statics, 64000 call sites
+; capacities: 16 MiB of source, 16 MiB of code (a bare image may fill 15 of them), 8000 functions, 16000 constants, 8000 statics, 64000 call sites
 static SRC 16777216
 static OUT 16777216
 static V 1024
+static FBN 8192
+static VFX 65536
+static DEAD 65536
 static TOK 256
 static FNT 786432
 static CON 262144
-static STA 65536
-static LOC 32768
+static STA 262144
+static TXL 131072
+static TXI 131072
+static LOC 65536
 static BLK 32768
 static BRK 262144
 static CFX 1048576
 static CAP 1024
 static NUMB 64
-static MKIND 2048
+static MKIND 8192
 ; register candidates of the current function, 32 words a name (see `prescan`); 4 words a slot: register + 1, shifted-length registers,
 ; constant flag, constant value; code positions of the function's out-of-line traps
 static CAND 524288
@@ -227,6 +250,2361 @@ static TRP 131072
 static CALLT 32768
 static EPAR 256
 static MAPB 65536
+
+; ---------------------------------------------------------------- compact P-Type: lowered to core lines before pass 1
+; The source is read into RAW. `lowerall` copies it to SRC a line at a time; a line in the compact form (a + b * c, s[i], f(x),
+; if a < b, x += 1, ret a + b, while, `if COND break`, `for i 0 len(s)`, untyped parameters) is written as the core lines it
+; stands for, and every other line as it is. The two passes then read SRC and never see the compact form. The rules are those
+; of the reference front end (compiler/pexpr.py), line for line, so the same file means the same in both compilers. LMAP keeps
+; the input line of every output line, for error messages.
+; This section is written in the compact form itself: the seed lowers it when it compiles pc.p. The rest of pc.p is still in the
+; core form, and `p raise` can bring it over (tests/test_raise.py shows the raised compiler writes the same seed).
+; A piece of text being built lives in the arena LS; a node is one integer: kind << 56 (0 a ready value, 1 an operation not yet
+; placed anywhere) | start << 20 | length.
+const VRAWLEN 61
+const VLSP 62
+const VLTN 63
+const VLFREE 64
+const VLTI 65
+const VLTE 66
+const VLOUT 67
+const VLOW 68
+const VLLN 69
+const VLNBW 70
+const VLNT 71
+const VLAP 72
+const VLWN 73
+const VNVFX 74
+const VNDEAD 75
+; texts: how many, the next free place behind RAW's input, where tx_byte stopped; statics with contents: how many, where the first
+; lies, bytes in all, the hole for the address of their bytes
+const VNTX 76
+const VTXW 77
+const VTXP 78
+const VNTXI 79
+const VTXA 80
+const VTXN 81
+const VTXH 82
+static RAW 16777216
+static LMAP 16777216
+static LS 262144
+static LT 16384
+static LWT 8192
+static LBW 256
+static LARG 2048
+
+fn lw_raw i:i64 -> i64
+  r = static RAW
+  ret r[i]
+endfn
+
+; the byte at p, or 0 at or after e
+fn lw_at p:i64 e:i64 -> i64
+  if p u>= e
+    ret 0
+  end
+  ret lw_raw(p)
+endfn
+
+; RAW[a .. a+n) packed little-endian into one integer (n <= 8), else -1
+fn lw_pack a:i64 n:i64 -> i64
+  r = static RAW
+  x = -1
+  if n u<= 8
+    x = 0
+    for j 0 n
+      x = x | (r[a + j] << (j * 8))
+    end
+  end
+  ret x
+endfn
+
+fn lw_digit c:i64 -> i64
+  if c u< 48
+    ret 0
+  end
+  if c u> 57
+    ret 0
+  end
+  ret 1
+endfn
+
+fn lw_hex c:i64 -> i64
+  if lw_digit(c) != 0
+    ret 1
+  end
+  d = c | 32
+  if d u< 97
+    ret 0
+  end
+  if d u> 102
+    ret 0
+  end
+  ret 1
+endfn
+
+; a letter, _ or $: what a name may begin with
+fn lw_alpha c:i64 -> i64
+  if c == 95
+    ret 1
+  end
+  if c == 36
+    ret 1
+  end
+  d = c | 32
+  if d u< 97
+    ret 0
+  end
+  if d u> 122
+    ret 0
+  end
+  ret 1
+endfn
+
+; a letter, a digit or _ (the \w of the reference)
+fn lw_word c:i64 -> i64
+  if lw_digit(c) != 0
+    ret 1
+  end
+  if c == 36
+    ret 0
+  end
+  ret lw_alpha(c)
+endfn
+
+; what a name may go on with: \w . $
+fn lw_namec c:i64 -> i64
+  if c == 46
+    ret 1
+  end
+  if c == 36
+    ret 1
+  end
+  ret lw_word(c)
+endfn
+
+fn lw_space c:i64 -> i64
+  if c == 32
+    ret 1
+  end
+  if c == 9
+    ret 1
+  end
+  if c == 13
+    ret 1
+  end
+  if c == 12
+    ret 1
+  end
+  if c == 11
+    ret 1
+  end
+  ret 0
+endfn
+
+; ---- output: SRC and the line map
+fn lw_oc c:i64 !os
+  s = static SRC
+  p = vget(VSRCLEN)
+  if p u>= 16777216
+    die(80)
+  end
+  s[p] = c
+  vset(VSRCLEN, p + 1)
+endfn
+
+fn lw_onl !os
+  m = static LMAP
+  k = vget(VLOUT)
+  if k u>= 4194304
+    die(80)
+  end
+  m.u32[k] = vget(VLLN)
+  vset(VLOUT, k + 1)
+  lw_oc(10)
+endfn
+
+; the input line RAW[a .. e) as it is
+fn lw_copy a:i64 e:i64 !os
+  r = static RAW
+  s = static SRC
+  p = vget(VSRCLEN)
+  if p + (e - a) u>= 16777216
+    die(80)
+  end
+  i = a
+  while i u< e
+    s[p] = r[i]
+    p += 1
+    i += 1
+  end
+  vset(VSRCLEN, p)
+  lw_onl()
+endfn
+
+; ---- the arena
+fn lw_sc c:i64 !os
+  l = static LS
+  p = vget(VLSP)
+  if p u>= 262144
+    die(101)
+  end
+  l[p] = c
+  vset(VLSP, p + 1)
+endfn
+
+; the bytes of w, lowest first, up to its first zero byte: a short word such as `add ` kept in a number
+fn lw_sw w:i64 !os
+  x = w
+  while x != 0
+    lw_sc(x & 255)
+    x = x >> 8
+  end
+endfn
+
+fn lw_sraw a:i64 n:i64 !os
+  for i 0 n
+    lw_sc(lw_raw(a + i))
+  end
+endfn
+
+fn lw_sn n:i64 !os
+  if n u>= 10
+    lw_sn(udiv(n, 10))
+  end
+  lw_sc(48 + urem(n, 10))
+endfn
+
+fn lw_mk k:i64 a:i64 -> i64
+  ret (k << 56) | (a << 20) | (vget(VLSP) - a)
+endfn
+
+fn lw_nstart x:i64 -> i64
+  ret (x >> 20) & 0xfffffffff
+endfn
+
+fn lw_nlen x:i64 -> i64
+  ret x & 0xfffff
+endfn
+
+; the text of node x once more, at the end of the arena
+fn lw_snode x:i64 !os
+  l = static LS
+  a = lw_nstart(x)
+  n = lw_nlen(x)
+  for i 0 n
+    lw_sc(l[a + i])
+  end
+endfn
+
+; node x as one output line
+fn lw_oline x:i64 !os
+  l = static LS
+  a = lw_nstart(x)
+  n = lw_nlen(x)
+  for i 0 n
+    lw_oc(l[a + i])
+  end
+  lw_onl()
+endfn
+
+; a short word as one output line
+fn lw_oword w:i64 !os
+  s = vget(VLSP)
+  lw_sw(w)
+  lw_oline(lw_mk(0, s))
+endfn
+
+; ---- temporaries: _t0, _t1, ... A temporary whose value was consumed is free again, lowest number first
+fn lw_treset
+  vset(VLTN, 0)
+  vset(VLFREE, 0)
+endfn
+
+fn lw_tmp -> i64 !os
+  f = vget(VLFREE)
+  k = 0
+  if f != 0
+    while ((f >> k) & 1) == 0
+      k += 1
+    end
+    vset(VLFREE, f ^ (1 << k))
+  else
+    k = vget(VLTN)
+    if k u>= 62
+      die(102)
+    end
+    vset(VLTN, k + 1)
+  end
+  s = vget(VLSP)
+  lw_sw(0x745f)
+  lw_sn(k)
+  ret lw_mk(0, s)
+endfn
+
+; the temporaries among the operands of the operation text x (every word after the first), as a set of bits
+fn lw_tops x:i64 -> i64
+  l = static LS
+  a = lw_nstart(x)
+  e = a + lw_nlen(x)
+  m = 0
+  p = a
+  first = 1
+  while p u< e
+    while p u< e
+      if l[p] != 32 break
+      p += 1
+    end
+    q = p
+    while q u< e
+      if l[q] == 32 break
+      q += 1
+    end
+    if first == 0
+      if q - p u>= 3
+        if l[p] == 95
+          if l[p + 1] == 116
+            k = 0
+            ok = 1
+            for j p+2 q
+              d = l[j]
+              if d u< 48
+                ok = 0
+              end
+              if d u> 57
+                ok = 0
+              end
+              k = k * 10 + (d - 48)
+            end
+            if ok != 0
+              if k u< 62
+                m = m | (1 << k)
+              end
+            end
+          end
+        end
+      end
+    end
+    first = 0
+    p = q
+  end
+  ret m
+endfn
+
+; 1 when the operation text x is a call
+fn lw_iscall x:i64 -> i64
+  l = static LS
+  a = lw_nstart(x)
+  if lw_nlen(x) u< 5
+    ret 0
+  end
+  w = l[a] | (l[a + 1] << 8) | (l[a + 2] << 16) | (l[a + 3] << 24) | (l[a + 4] << 32)
+  if w == 0x206c6c6163
+    ret 1
+  end
+  ret 0
+endfn
+
+; `dest = operation` as an output line; dest 0 asks for a temporary. Returns the value node that now holds the result
+fn lw_emit dest:i64 x:i64 -> i64 !os
+  ops = lw_tops(x)
+  d = dest
+  if lw_iscall(x) != 0
+    ; a call's result gets a fresh temporary: an argument's would look live across the call
+    if d == 0
+      d = lw_tmp()
+    end
+    vset(VLFREE, vget(VLFREE) | ops)
+  else
+    vset(VLFREE, vget(VLFREE) | ops)
+    if d == 0
+      d = lw_tmp()
+    end
+  end
+  s = vget(VLSP)
+  lw_snode(d)
+  lw_sw(0x203d20)
+  lw_snode(x)
+  lw_oline(lw_mk(0, s))
+  ret d
+endfn
+
+; a node as a ready value: an operation is placed in dest (or a temporary) first
+fn lw_val x:i64 dest:i64 -> i64 !os
+  if (x >> 56) != 0
+    ret lw_emit(dest, x)
+  end
+  if dest == 0
+    ret x
+  end
+  s = vget(VLSP)
+  lw_snode(dest)
+  lw_sw(0x203d20)
+  lw_snode(x)
+  lw_oline(lw_mk(0, s))
+  ret dest
+endfn
+
+; ---- tokens of a compact expression: LT holds start and length of each
+fn lw_tstart i:i64 -> i64
+  t = static LT
+  ret t.u32[i * 2]
+endfn
+
+fn lw_tlen i:i64 -> i64
+  t = static LT
+  ret t.u32[i * 2 + 1]
+endfn
+
+fn lw_tv i:i64 -> i64
+  ret lw_pack(lw_tstart(i), lw_tlen(i))
+endfn
+
+; the length of the float literal that begins at the digit p (0.5  1e-3  2.5e+10f  1.0f32  3f32); 0 when it is a whole number
+fn lw_fltlen p:i64 e:i64 -> i64
+  q = p
+  while lw_digit(lw_at(q, e)) != 0
+    q += 1
+  end
+  isf = 0
+  if lw_at(q, e) == 46
+    isf = 1
+    q += 1
+    while lw_digit(lw_at(q, e)) != 0
+      q += 1
+    end
+  end
+  if (lw_at(q, e) | 32) == 101
+    r = q + 1
+    c = lw_at(r, e)
+    if c == 43
+      r += 1
+    end
+    if c == 45
+      r += 1
+    end
+    if lw_digit(lw_at(r, e)) != 0
+      isf = 1
+      q = r
+      while lw_digit(lw_at(q, e)) != 0
+        q += 1
+      end
+    end
+  end
+  is32 = 0
+  if lw_at(q, e) == 102
+    if lw_at(q + 1, e) == 51
+      if lw_at(q + 2, e) == 50
+        is32 = 1
+      end
+    end
+    if is32 != 0
+      ret q + 3 - p
+    end
+    if isf != 0
+      ret q + 1 - p
+    end
+  end
+  if isf != 0
+    ret q - p
+  end
+  ret 0
+endfn
+
+; the length of the token that begins at p (before e); 0 when nothing can begin there
+fn lw_toklen p:i64 e:i64 -> i64
+  c = lw_raw(p)
+  c1 = lw_at(p + 1, e)
+  c2 = lw_at(p + 2, e)
+  q = p
+  if c == 48
+    if c1 == 120
+      if lw_hex(c2) != 0
+        q = p + 2
+        while lw_hex(lw_at(q, e)) != 0
+          q += 1
+        end
+        ret q - p
+      end
+    end
+  end
+  if lw_digit(c) != 0
+    k = lw_fltlen(p, e)
+    if k != 0
+      ret k
+    end
+    while lw_digit(lw_at(q, e)) != 0
+      q += 1
+    end
+    ret q - p
+  end
+  ; u< u<= u> u>=
+  if c == 117
+    if (c1 | 2) == 62
+      if c2 == 61
+        ret 3
+      end
+      ret 2
+    end
+  end
+  ; <<= >>= << >>
+  if (c | 2) == 62
+    if c1 == c
+      if c2 == 61
+        ret 3
+      end
+      ret 2
+    end
+  end
+  ; an operation with = behind it, and == != <= >=
+  if c1 == 61
+    if lw_binch(c) != 0
+      ret 2
+    end
+    if c == 61
+      ret 2
+    end
+    if c == 33
+      ret 2
+    end
+    if (c | 2) == 62
+      ret 2
+    end
+  end
+  if lw_alpha(c) != 0
+    while lw_namec(lw_at(q, e)) != 0
+      q += 1
+    end
+    ret q - p
+  end
+  if lw_binch(c) != 0
+    ret 1
+  end
+  if c == 126
+    ret 1
+  end
+  if c == 40
+    ret 1
+  end
+  if c == 41
+    ret 1
+  end
+  if c == 91
+    ret 1
+  end
+  if c == 93
+    ret 1
+  end
+  if c == 44
+    ret 1
+  end
+  if (c | 2) == 62
+    ret 1
+  end
+  if c == 61
+    ret 1
+  end
+  ret 0
+endfn
+
+; one of - + * / % & | ^
+fn lw_binch c:i64 -> i64
+  if c == 45
+    ret 1
+  end
+  if c == 43
+    ret 1
+  end
+  if c == 42
+    ret 1
+  end
+  if c == 47
+    ret 1
+  end
+  if c == 37
+    ret 1
+  end
+  if c == 38
+    ret 1
+  end
+  if c == 124
+    ret 1
+  end
+  if c == 94
+    ret 1
+  end
+  ret 0
+endfn
+
+; RAW[a .. e) as tokens after the ones there are; the parser is set to read exactly these
+fn lw_lex a:i64 e:i64 !os
+  t = static LT
+  n = vget(VLNT)
+  vset(VLTI, n)
+  p = a
+  loop
+    while lw_space(lw_at(p, e)) != 0
+      p += 1
+    end
+    if p u>= e break
+    k = lw_toklen(p, e)
+    if k == 0
+      die(100)
+    end
+    if n u>= 2040
+      die(101)
+    end
+    t.u32[n * 2] = p
+    t.u32[n * 2 + 1] = k
+    n += 1
+    p += k
+  end
+  vset(VLNT, n)
+  vset(VLTE, n)
+endfn
+
+; the next token, or -1
+fn lw_peek -> i64
+  i = vget(VLTI)
+  if i u>= vget(VLTE)
+    ret -1
+  end
+  ret i
+endfn
+
+fn lw_take -> i64 !os
+  i = lw_peek()
+  if i < 0
+    die(103)
+  end
+  vset(VLTI, i + 1)
+  ret i
+endfn
+
+; the next token must be the one-letter token c
+fn lw_want c:i64 !os
+  i = lw_take()
+  if lw_tv(i) != c
+    die(103)
+  end
+endfn
+
+; 1 when token i is the one or two letter token w; -1 never matches
+fn lw_tis i:i64 w:i64 -> i64
+  if i < 0
+    ret 0
+  end
+  if lw_tv(i) == w
+    ret 1
+  end
+  ret 0
+endfn
+
+; the text of token i into the arena
+fn lw_stok i:i64 !os
+  lw_sraw(lw_tstart(i), lw_tlen(i))
+endfn
+
+; for a token that is one of | ^ & << >> + - * / %: its strength << 32 | the word of its operation with a space behind; else 0
+fn lw_bin i:i64 -> i64
+  v = lw_tv(i)
+  if v == 124
+    ret 0x100000000 | 0x20726f
+  end
+  if v == 94
+    ret 0x200000000 | 0x20726f78
+  end
+  if v == 38
+    ret 0x300000000 | 0x20646e61
+  end
+  if v == 0x3c3c
+    ret 0x400000000 | 0x206c6873
+  end
+  if v == 0x3e3e
+    ret 0x400000000 | 0x20726873
+  end
+  if v == 43
+    ret 0x500000000 | 0x20646461
+  end
+  if v == 45
+    ret 0x500000000 | 0x20627573
+  end
+  if v == 42
+    ret 0x600000000 | 0x206c756d
+  end
+  if v == 47
+    ret 0x600000000 | 0x20766964
+  end
+  if v == 37
+    ret 0x600000000 | 0x206d6572
+  end
+  ret 0
+endfn
+
+; 2 for a name that is an operation of two operands when it is written as a call, 1 for one of one operand, else 0
+fn lw_func v:i64 -> i64
+  r = 0
+  if v == 0x646461
+    r = 2
+  end
+  if v == 0x627573
+    r = 2
+  end
+  if v == 0x6c756d
+    r = 2
+  end
+  if v == 0x646e61
+    r = 2
+  end
+  if v == 0x726f
+    r = 2
+  end
+  if v == 0x726f78
+    r = 2
+  end
+  if v == 0x6c6873
+    r = 2
+  end
+  if v == 0x726873
+    r = 2
+  end
+  if v == 0x726173
+    r = 2
+  end
+  if v == 0x766964
+    r = 2
+  end
+  if v == 0x6d6572
+    r = 2
+  end
+  if v == 0x76696475
+    r = 2
+  end
+  if v == 0x6d657275
+    r = 2
+  end
+  if v == 0x6c746f72
+    r = 2
+  end
+  if v == 0x72746f72
+    r = 2
+  end
+  if v == 0x32336c746f72
+    r = 2
+  end
+  if v == 0x323372746f72
+    r = 2
+  end
+  if v == 0x64646166
+    r = 2
+  end
+  if v == 0x62757366
+    r = 2
+  end
+  if v == 0x6c756d66
+    r = 2
+  end
+  if v == 0x76696466
+    r = 2
+  end
+  if v == 0x716566
+    r = 2
+  end
+  if v == 0x746c66
+    r = 2
+  end
+  if v == 0x656c66
+    r = 2
+  end
+  if v == 0x646461323366
+    r = 2
+  end
+  if v == 0x627573323366
+    r = 2
+  end
+  if v == 0x6c756d323366
+    r = 2
+  end
+  if v == 0x766964323366
+    r = 2
+  end
+  if v == 0x6e696d
+    r = 2
+  end
+  if v == 0x78616d
+    r = 2
+  end
+  if v == 0x6e696d75
+    r = 2
+  end
+  if v == 0x78616d75
+    r = 2
+  end
+  if v == 0x32336c6873
+    r = 2
+  end
+  if v == 0x3233726873
+    r = 2
+  end
+  if v == 0x3233726173
+    r = 2
+  end
+  if v == 0x637273
+    r = 2
+  end
+  if v == 0x32337061777362
+    r = 1
+  end
+  if v == 0x34367061777362
+    r = 1
+  end
+  if v == 0x746e63706f70
+    r = 1
+  end
+  if v == 0x7472717366
+    r = 1
+  end
+  if v == 0x666f7469
+    r = 1
+  end
+  if v == 0x696f7466
+    r = 1
+  end
+  if v == 0x74727173323366
+    r = 1
+  end
+  if v == 0x3233666f7466
+    r = 1
+  end
+  if v == 0x666f74323366
+    r = 1
+  end
+  if v == 0x736261
+    r = 1
+  end
+  if v == 0x6e656c
+    r = 1
+  end
+  if v == 0x3875
+    r = 1
+  end
+  if v == 0x363175
+    r = 1
+  end
+  if v == 0x323375
+    r = 1
+  end
+  if v == 0x3869
+    r = 1
+  end
+  if v == 0x363169
+    r = 1
+  end
+  if v == 0x323369
+    r = 1
+  end
+  if v == 0x656d6974
+    r = 1
+  end
+  if v == 0x666e6f63
+    r = 1
+  end
+  if v == 0x697065
+    r = 1
+  end
+  if v == 0x776172
+    r = 1
+  end
+  if v == 0x646e696b637273
+    r = 1
+  end
+  if v == 0x666572637273
+    r = 1
+  end
+  ret r
+endfn
+
+; the width a name ends in (`.u32`), as the text that follows `ld` or `st`; 0 for none. v: the letters after the last dot, packed
+fn lw_width v:i64 -> i64
+  r = 0
+  if v == 0x3875
+    r = 0x38
+  end
+  if v == 0x363175
+    r = 0x3631
+  end
+  if v == 0x323375
+    r = 0x3233
+  end
+  if v == 0x343675
+    r = 0x3436
+  end
+  if v == 0x343669
+    r = 0x3436
+  end
+  if v == 0x3869
+    r = 0x7338
+  end
+  if v == 0x363169
+    r = 0x733631
+  end
+  if v == 0x323369
+    r = 0x733233
+  end
+  ret r
+endfn
+
+; the buf and the width of `name[`, where the name is RAW[a .. a+n): returns (length of the buf's name) << 32 | width text
+fn lw_index a:i64 n:i64 -> i64
+  b = static LBW
+  d = -1
+  for j 0 n
+    if lw_raw(a + j) == 46
+      d = j
+    end
+  end
+  if d >= 0
+    w = lw_width(lw_pack(a + d + 1, n - d - 1))
+    if w != 0
+      ret (d << 32) | w
+    end
+  end
+  ; a parameter declared buf16, buf32 or buf64 reads at that width
+  k = vget(VLNBW)
+  w = 0x38
+  for j 0 k
+    if b.u32[j * 3 + 1] == n
+      same = 1
+      o = b.u32[j * 3]
+      for i 0 n
+        if lw_raw(o + i) != lw_raw(a + i)
+          same = 0
+        end
+      end
+      if same != 0
+        w = b.u32[j * 3 + 2]
+      end
+    end
+  end
+  ret (n << 32) | w
+endfn
+
+; ---- the expression parser
+fn lw_expr minp:i64 -> i64 !os
+  lhs = lw_unary()
+  loop
+    i = lw_peek()
+    if i < 0 break
+    b = lw_bin(i)
+    if (b >> 32) < minp break
+    lw_take()
+    ; left before right: a load or call on the left sees memory as it was before the right side runs
+    a = lw_val(lhs, 0)
+    rhs = lw_expr((b >> 32) + 1)
+    v = lw_val(rhs, 0)
+    s = vget(VLSP)
+    lw_sw(b & 0xffffffff)
+    lw_snode(a)
+    lw_sc(32)
+    lw_snode(v)
+    lhs = lw_mk(1, s)
+  end
+  ret lhs
+endfn
+
+fn lw_unary -> i64 !os
+  i = lw_peek()
+  if lw_tis(i, 45) != 0
+    lw_take()
+    j = lw_peek()
+    if j >= 0
+      if lw_digit(lw_raw(lw_tstart(j))) != 0
+        lw_take()
+        s = vget(VLSP)
+        lw_sc(45)
+        lw_stok(j)
+        ret lw_mk(0, s)
+      end
+    end
+    v = lw_val(lw_unary(), 0)
+    s = vget(VLSP)
+    lw_sw(0x203020627573)
+    lw_snode(v)
+    ret lw_mk(1, s)
+  end
+  if lw_tis(i, 126) != 0
+    lw_take()
+    v = lw_val(lw_unary(), 0)
+    s = vget(VLSP)
+    lw_sw(0x20726f78)
+    lw_snode(v)
+    lw_sw(0x312d20)
+    ret lw_mk(1, s)
+  end
+  if lw_tis(i, 40) != 0
+    lw_take()
+    e = lw_expr(1)
+    lw_want(41)
+    ret e
+  end
+  ret lw_atom()
+endfn
+
+fn lw_atom -> i64 !os
+  g = static LARG
+  i = lw_take()
+  a = lw_tstart(i)
+  n = lw_tlen(i)
+  c = lw_raw(a)
+  s = vget(VLSP)
+  if lw_digit(c) != 0
+    lw_stok(i)
+    ret lw_mk(0, s)
+  end
+  if lw_alpha(c) == 0
+    die(103)
+  end
+  j = lw_peek()
+  if lw_tis(j, 40) != 0
+    ; a call, or an operation written as one. The arguments wait in LARG, which nested calls share
+    lw_take()
+    base = vget(VLAP)
+    top = base
+    if lw_tis(lw_peek(), 41) == 0
+      loop
+        x = lw_val(lw_expr(1), 0)
+        if top u>= 250
+          die(101)
+        end
+        g.u64[top] = x
+        top += 1
+        vset(VLAP, top)
+        if lw_tis(lw_peek(), 44) == 0 break
+        lw_take()
+      end
+    end
+    lw_want(41)
+    vset(VLAP, base)
+    f = lw_func(lw_pack(a, n))
+    s = vget(VLSP)
+    isop = 0
+    if f != 0
+      if f == top - base
+        isop = 1
+      end
+    end
+    if isop == 0
+      lw_sw(0x206c6c6163)
+    end
+    lw_sraw(a, n)
+    for k base top
+      lw_sc(32)
+      lw_snode(g.u64[k])
+    end
+    ret lw_mk(1, s)
+  end
+  if lw_tis(j, 91) != 0
+    ; s[i] reads a byte, s.u32[i] at the width named
+    w = lw_index(a, n)
+    lw_take()
+    x = lw_val(lw_expr(1), 0)
+    lw_want(93)
+    s = vget(VLSP)
+    lw_sw(0x646c)
+    lw_sw(w & 0xffffffff)
+    lw_sc(32)
+    lw_sraw(a, w >> 32)
+    lw_sc(32)
+    lw_snode(x)
+    ret lw_mk(1, s)
+  end
+  lw_stok(i)
+  ret lw_mk(0, s)
+endfn
+
+; ---- statements. LWT holds the words of the line, split at blanks
+fn lw_ws i:i64 -> i64
+  t = static LWT
+  ret t.u32[i * 2]
+endfn
+
+fn lw_wl i:i64 -> i64
+  t = static LWT
+  ret t.u32[i * 2 + 1]
+endfn
+
+fn lw_wv i:i64 -> i64
+  ret lw_pack(lw_ws(i), lw_wl(i))
+endfn
+
+fn lw_words a:i64 e:i64 !os
+  t = static LWT
+  n = 0
+  p = a
+  loop
+    while lw_space(lw_at(p, e)) != 0
+      p += 1
+    end
+    if p u>= e break
+    q = p
+    while q u< e
+      if lw_space(lw_raw(q)) != 0 break
+      q += 1
+    end
+    if n u>= 1000
+      die(101)
+    end
+    t.u32[n * 2] = p
+    t.u32[n * 2 + 1] = q - p
+    n += 1
+    p = q
+  end
+  vset(VLWN, n)
+endfn
+
+; 1 when RAW[a .. e) has something only the compact form writes: one of + * / % & | ^ ~ ( ) [ ] < > !, a - that follows a name,
+; a number or a bracket, or a - with a blank behind it
+fn lw_opch a:i64 e:i64 -> i64
+  p = a
+  while p u< e
+    c = lw_raw(p)
+    ; a float literal is looked past: the sign of its exponent is no operation
+    if lw_digit(c) != 0
+      b = 32
+      if p u> a
+        b = lw_raw(p - 1)
+      end
+      if lw_namec(b) == 0
+        if lw_word(b) == 0
+          k = lw_fltlen(p, e)
+          if k != 0
+            p += k - 1
+            c = 48
+          end
+        end
+      end
+    end
+    if c == 45
+      if p u> a
+        b = lw_raw(p - 1)
+        if lw_word(b) != 0
+          ret 1
+        end
+        if b == 41
+          ret 1
+        end
+        if b == 93
+          ret 1
+        end
+      end
+      if lw_space(lw_at(p + 1, e)) != 0
+        ret 1
+      end
+    else
+      if lw_opc(c, 1) != 0
+        ret 1
+      end
+    end
+    p += 1
+  end
+  ret 0
+endfn
+
+; one of + * / % & | ^ ~ ( ) [ ], and with wide set also < > !
+fn lw_opc c:i64 wide:i64 -> i64
+  if c == 45
+    ret 0
+  end
+  if lw_binch(c) != 0
+    ret 1
+  end
+  if c == 126
+    ret 1
+  end
+  if c == 40
+    ret 1
+  end
+  if c == 41
+    ret 1
+  end
+  if c == 91
+    ret 1
+  end
+  if c == 93
+    ret 1
+  end
+  if wide != 0
+    if (c | 2) == 62
+      ret 1
+    end
+    if c == 33
+      ret 1
+    end
+  end
+  ret 0
+endfn
+
+; the word of a comparison the core form knows (eq ne lt le gt ge ult ule ugt uge): 1
+fn lw_iscc v:i64 -> i64
+  r = 0
+  if v == 0x7165
+    r = 1
+  end
+  if v == 0x656e
+    r = 1
+  end
+  if v == 0x746c
+    r = 1
+  end
+  if v == 0x656c
+    r = 1
+  end
+  if v == 0x7467
+    r = 1
+  end
+  if v == 0x6567
+    r = 1
+  end
+  if v == 0x746c75
+    r = 1
+  end
+  if v == 0x656c75
+    r = 1
+  end
+  if v == 0x746775
+    r = 1
+  end
+  if v == 0x656775
+    r = 1
+  end
+  ret r
+endfn
+
+; for a token that is == != < <= > >= u< u<= u> u>=: the core word, and with inv set the word of the opposite; else 0
+fn lw_cmp v:i64 inv:i64 -> i64
+  r = 0
+  if v == 0x3d3d
+    r = 0x7165
+    if inv != 0
+      r = 0x656e
+    end
+  end
+  if v == 0x3d21
+    r = 0x656e
+    if inv != 0
+      r = 0x7165
+    end
+  end
+  if v == 0x3c
+    r = 0x746c
+    if inv != 0
+      r = 0x6567
+    end
+  end
+  if v == 0x3d3c
+    r = 0x656c
+    if inv != 0
+      r = 0x7467
+    end
+  end
+  if v == 0x3e
+    r = 0x7467
+    if inv != 0
+      r = 0x656c
+    end
+  end
+  if v == 0x3d3e
+    r = 0x6567
+    if inv != 0
+      r = 0x746c
+    end
+  end
+  if v == 0x3c75
+    r = 0x746c75
+    if inv != 0
+      r = 0x656775
+    end
+  end
+  if v == 0x3d3c75
+    r = 0x656c75
+    if inv != 0
+      r = 0x746775
+    end
+  end
+  if v == 0x3e75
+    r = 0x746775
+    if inv != 0
+      r = 0x656c75
+    end
+  end
+  if v == 0x3d3e75
+    r = 0x656775
+    if inv != 0
+      r = 0x746c75
+    end
+  end
+  ret r
+endfn
+
+; a test `A cmp B` in RAW[a .. e): the lines that work A and B out, then the line `HEAD cc a b`, where head is a short word
+; with a blank behind it. inv: the opposite comparison (for `while`)
+fn lw_cond a:i64 e:i64 head:i64 inv:i64 !os
+  lw_lex(a, e)
+  lo = vget(VLTI)
+  hi = vget(VLTE)
+  at = -1
+  depth = 0
+  for j lo hi
+    v = lw_tv(j)
+    if v == 40
+      depth += 1
+    end
+    if v == 91
+      depth += 1
+    end
+    if v == 41
+      depth -= 1
+    end
+    if v == 93
+      depth -= 1
+    end
+    if at < 0
+      if depth == 0
+        if lw_cmp(v, 0) != 0
+          at = j
+        end
+      end
+    end
+  end
+  if at < 0
+    die(104)
+  end
+  vset(VLTI, lo)
+  vset(VLTE, at)
+  x = lw_val(lw_expr(1), 0)
+  if lw_peek() >= 0
+    die(105)
+  end
+  vset(VLTI, at + 1)
+  vset(VLTE, hi)
+  y = lw_val(lw_expr(1), 0)
+  if lw_peek() >= 0
+    die(105)
+  end
+  s = vget(VLSP)
+  lw_sw(head)
+  lw_sw(lw_cmp(lw_tv(at), inv))
+  lw_sc(32)
+  lw_snode(x)
+  lw_sc(32)
+  lw_snode(y)
+  lw_oline(lw_mk(0, s))
+endfn
+
+; `if`, `while`, `assert`, `dassert`, `expect` with a compact test in the words from 1 up to (not with) word hi. 0: it is a core line
+fn lw_test hi:i64 -> i64 !os
+  k = lw_wv(0)
+  head = 0
+  if k == 0x6669
+    head = 0x206669
+  end
+  if k == 0x656c696877
+    head = 0x206669
+  end
+  if k == 0x747265737361
+    head = 0x20747265737361
+  end
+  if k == 0x74726573736164
+    head = 0x2074726573736164
+  end
+  if k == 0x746365707865
+    head = 0x20746365707865
+  end
+  if head == 0
+    ret 0
+  end
+  if hi u< 2
+    ret 0
+  end
+  if lw_iscc(lw_wv(1)) != 0
+    ret 0
+  end
+  a = lw_ws(0) + lw_wl(0)
+  e = lw_ws(hi - 1) + lw_wl(hi - 1)
+  lw_treset()
+  if k == 0x656c696877
+    lw_oword(0x706f6f6c)
+    lw_cond(a, e, head, 1)
+    lw_oword(0x6b61657262)
+    lw_oword(0x646e65)
+    ret 1
+  end
+  lw_cond(a, e, head, 0)
+  ret 1
+endfn
+
+; `for i A B [STEP]` where a bound is an expression: each is worked out once into a name of its own
+fn lw_for n:i64 -> i64 !os
+  if lw_wv(0) != 0x726f66
+    ret 0
+  end
+  if n u< 4
+    ret 0
+  end
+  if n u> 5
+    ret 0
+  end
+  any = 0
+  for j 2 n
+    if lw_opch(lw_ws(j), lw_ws(j) + lw_wl(j)) != 0
+      any = 1
+    end
+  end
+  if any == 0
+    ret 0
+  end
+  for j 2 n
+    if lw_opch(lw_ws(j), lw_ws(j) + lw_wl(j)) != 0
+      lw_treset()
+      lw_lex(lw_ws(j), lw_ws(j) + lw_wl(j))
+      s = vget(VLSP)
+      lw_fname(j - 2)
+      d = lw_mk(0, s)
+      x = lw_val(lw_expr(1), d)
+    end
+  end
+  s = vget(VLSP)
+  lw_sw(0x20726f66)
+  lw_sraw(lw_ws(1), lw_wl(1))
+  for j 2 n
+    lw_sc(32)
+    if lw_opch(lw_ws(j), lw_ws(j) + lw_wl(j)) != 0
+      lw_fname(j - 2)
+    else
+      lw_sraw(lw_ws(j), lw_wl(j))
+    end
+  end
+  lw_oline(lw_mk(0, s))
+  ret 1
+endfn
+
+; _fLINE_J: the name of bound j of the `for` on this line
+fn lw_fname j:i64 !os
+  lw_sw(0x665f)
+  lw_sn(vget(VLLN))
+  lw_sc(95)
+  lw_sn(j)
+endfn
+
+; `ret EXPR` and `return EXPR`
+fn lw_ret n:i64 e:i64 -> i64 !os
+  k = lw_wv(0)
+  isret = 0
+  if k == 0x746572
+    isret = 1
+  end
+  if k == 0x6e7275746572
+    isret = 2
+  end
+  if isret == 0
+    ret 0
+  end
+  if n u< 2
+    ret 0
+  end
+  a = lw_ws(1)
+  if isret == 1
+    if n == 2
+      if lw_opch(a, e) == 0
+        ret 0
+      end
+    end
+  end
+  lw_treset()
+  lw_lex(a, e)
+  x = lw_expr(1)
+  if lw_peek() >= 0
+    die(105)
+  end
+  if (x >> 56) != 0
+    s = vget(VLSP)
+    lw_sw(0x203d20725f)
+    lw_snode(x)
+    lw_oline(lw_mk(0, s))
+    s = vget(VLSP)
+    lw_sw(0x725f20746572)
+    lw_oline(lw_mk(0, s))
+    ret 1
+  end
+  s = vget(VLSP)
+  lw_sw(0x20746572)
+  lw_snode(x)
+  lw_oline(lw_mk(0, s))
+  ret 1
+endfn
+
+; the length of an assignment sign at p (= += -= *= /= %= &= |= ^= <<= >>=), or 0
+fn lw_asg p:i64 e:i64 -> i64
+  c = lw_at(p, e)
+  c1 = lw_at(p + 1, e)
+  if c == 61
+    ret 1
+  end
+  if c1 == 61
+    if lw_binch(c) != 0
+      ret 2
+    end
+  end
+  if (c | 2) == 62
+    if c1 == c
+      if lw_at(p + 2, e) == 61
+        ret 3
+      end
+    end
+  end
+  ret 0
+endfn
+
+; 1 when the first word of RAW[a .. e) is one that begins a core line of its own kind (x = static NAME, x = call f a, ...)
+fn lw_corehead a:i64 e:i64 -> i64
+  q = a
+  while q u< e
+    if lw_space(lw_raw(q)) != 0 break
+    q += 1
+  end
+  v = lw_pack(a, q - a)
+  r = 0
+  if v == 0x7972657571
+    r = 1
+  end
+  if v == 0x636974617473
+    r = 1
+  end
+  if v == 0x6563696c73
+    r = 1
+  end
+  if v == 0x6c6c6163
+    r = 1
+  end
+  if v == 0x6f696d6d
+    r = 1
+  end
+  if v == 0x6472
+    r = 1
+  end
+  if v == 0x797274
+    r = 1
+  end
+  if v == 0x6665726e66
+    r = 1
+  end
+  if v == 0x6e77617073
+    r = 1
+  end
+  if v == 0x6e696f6a
+    r = 1
+  end
+  if v == 0x6c6c616369
+    r = 1
+  end
+  if v == 0x6c6c6163737973
+    r = 1
+  end
+  ret r
+endfn
+
+; the digits of a width text: `16s` is 16 for a store
+fn lw_wdig w:i64 -> i64
+  if (w & 0xff0000) == 0x730000
+    ret w & 0xffff
+  end
+  if (w & 0xff00) == 0x7300
+    ret w & 0xff
+  end
+  ret w
+endfn
+
+; NAME = EXPR, NAME op= EXPR, NAME[I] = EXPR, NAME[I] op= EXPR in RAW[a .. e)
+fn lw_assign a:i64 e:i64 -> i64 !os
+  t = static LT
+  if lw_alpha(lw_raw(a)) == 0
+    ret 0
+  end
+  ne = a
+  while lw_namec(lw_at(ne, e)) != 0
+    ne += 1
+  end
+  p = ne
+  while lw_space(lw_at(p, e)) != 0
+    p += 1
+  end
+  is = -1
+  ie = -1
+  op = 0
+  ol = 0
+  if lw_at(p, e) == 91
+    ; the index ends at the last ] that has an assignment sign behind it
+    q = e
+    while q u> p + 1
+      q -= 1
+      if lw_raw(q) == 93
+        r = q + 1
+        while lw_space(lw_at(r, e)) != 0
+          r += 1
+        end
+        if lw_asg(r, e) != 0
+          is = p + 1
+          ie = q
+          op = r
+          ol = lw_asg(r, e)
+          q = p
+        end
+      end
+    end
+  end
+  if is < 0
+    op = p
+    ol = lw_asg(p, e)
+  end
+  if ol == 0
+    ret 0
+  end
+  rs = op + ol
+  while lw_space(lw_at(rs, e)) != 0
+    rs += 1
+  end
+  plain = 0
+  if ol == 1
+    if is < 0
+      plain = 1
+    end
+  end
+  if plain != 0
+    if rs u>= e
+      ret 0
+    end
+    if lw_raw(rs) == 34
+      ret 0
+    end
+    if lw_opch(rs, e) == 0
+      ret 0
+    end
+    if lw_corehead(rs, e) != 0
+      narrow = 0
+      for j rs e
+        if lw_opc(lw_raw(j), 0) != 0
+          narrow = 1
+        end
+      end
+      if narrow == 0
+        ret 0
+      end
+    end
+  end
+  lw_treset()
+  s = vget(VLSP)
+  lw_sraw(a, ne - a)
+  name = lw_mk(0, s)
+  ; the operation of `op=`, as the token before the =
+  b = 0
+  if ol u> 1
+    k = vget(VLNT)
+    t.u32[k * 2] = op
+    t.u32[k * 2 + 1] = ol - 1
+    b = lw_bin(k)
+  end
+  if is >= 0
+    w = lw_index(a, ne - a)
+    lw_lex(is, ie)
+    ix = lw_val(lw_expr(1), 0)
+    cur = 0
+    if ol u> 1
+      ; the value read gets a temporary of its own before the index's is given up
+      cur = lw_tmp()
+      s = vget(VLSP)
+      lw_sw(0x646c)
+      lw_sw(lw_wdig(w & 0xffffffff))
+      lw_sc(32)
+      lw_sraw(a, w >> 32)
+      lw_sc(32)
+      lw_snode(ix)
+      cur = lw_emit(cur, lw_mk(1, s))
+      ; the index is needed again by the store: its temporary is not free yet
+      s = vget(VLSP)
+      lw_sw(0x2078)
+      lw_snode(ix)
+      vset(VLFREE, vget(VLFREE) & ~lw_tops(lw_mk(1, s)))
+    end
+    lw_lex(rs, e)
+    x = lw_expr(1)
+    if lw_peek() >= 0
+      die(105)
+    end
+    v = lw_val(x, 0)
+    if ol u> 1
+      s = vget(VLSP)
+      lw_sw(b & 0xffffffff)
+      lw_snode(cur)
+      lw_sc(32)
+      lw_snode(v)
+      v = lw_emit(0, lw_mk(1, s))
+    end
+    s = vget(VLSP)
+    lw_sw(0x7473)
+    lw_sw(lw_wdig(w & 0xffffffff))
+    lw_sc(32)
+    lw_sraw(a, w >> 32)
+    lw_sc(32)
+    lw_snode(ix)
+    lw_sc(32)
+    lw_snode(v)
+    lw_oline(lw_mk(0, s))
+    ret 1
+  end
+  lw_lex(rs, e)
+  x = lw_expr(1)
+  if lw_peek() >= 0
+    die(105)
+  end
+  if ol u> 1
+    v = lw_val(x, 0)
+    s = vget(VLSP)
+    lw_sw(b & 0xffffffff)
+    lw_snode(name)
+    lw_sc(32)
+    lw_snode(v)
+    x = lw_mk(1, s)
+  end
+  v = lw_val(x, name)
+  ret 1
+endfn
+
+; NAME(ARGS) alone on a line
+fn lw_callst a:i64 e:i64 -> i64 !os
+  if lw_alpha(lw_raw(a)) == 0
+    ret 0
+  end
+  if lw_raw(e - 1) != 41
+    ret 0
+  end
+  p = a
+  while lw_namec(lw_at(p, e)) != 0
+    p += 1
+  end
+  while lw_space(lw_at(p, e)) != 0
+    p += 1
+  end
+  if lw_at(p, e) != 40
+    ret 0
+  end
+  k = lw_wv(0)
+  r = 1
+  if k == 0x6e66
+    r = 0
+  end
+  if k == 0x676973
+    r = 0
+  end
+  if k == 0x74726f706d69
+    r = 0
+  end
+  if k == 0x7365747962
+    r = 0
+  end
+  if k == 0x656c626174
+    r = 0
+  end
+  if k == 0x796173
+    r = 0
+  end
+  if k == 0x746e697270
+    r = 0
+  end
+  if r == 0
+    ret 0
+  end
+  lw_treset()
+  lw_lex(a, e)
+  x = lw_atom()
+  if lw_peek() >= 0
+    die(105)
+  end
+  lw_oline(x)
+  ret 1
+endfn
+
+; `fn NAME a b:buf32 -> i64`: a parameter with no type is an i64; buf16, buf32, buf64 is a buf that NAME[i] reads at that width
+fn lw_fn n:i64 -> i64 !os
+  b = static LBW
+  vset(VLNBW, 0)
+  change = 0
+  stop = n
+  for j 2 n
+    if j u< stop
+      v = lw_wv(j)
+      if v == 0x3e2d
+        stop = j
+      end
+      mark = 0
+      if v == 0x727369
+        mark = 1
+      end
+      if v == 0x727365
+        mark = 1
+      end
+      if v == 0x3e2d
+        mark = 1
+      end
+      if lw_raw(lw_ws(j)) != 33
+        if mark == 0
+          colon = -1
+          for i 0 lw_wl(j)
+            if colon < 0
+              if lw_raw(lw_ws(j) + i) == 58
+                colon = i
+              end
+            end
+          end
+          if colon < 0
+            change = 1
+          else
+            ty = lw_pack(lw_ws(j) + colon + 1, lw_wl(j) - colon - 1)
+            w = 0
+            if ty == 0x3631667562
+              w = 0x3631
+            end
+            if ty == 0x3233667562
+              w = 0x3233
+            end
+            if ty == 0x3436667562
+              w = 0x3436
+            end
+            if w != 0
+              change = 1
+              k = vget(VLNBW)
+              if k u< 20
+                b.u32[k * 3] = lw_ws(j)
+                b.u32[k * 3 + 1] = colon
+                b.u32[k * 3 + 2] = w
+                vset(VLNBW, k + 1)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  if change == 0
+    ret 0
+  end
+  s = vget(VLSP)
+  for j 0 n
+    if j != 0
+      lw_sc(32)
+    end
+    done = 0
+    if j u>= 2
+      if j u< stop
+        v = lw_wv(j)
+        mark = 0
+        if v == 0x727369
+          mark = 1
+        end
+        if v == 0x727365
+          mark = 1
+        end
+        if lw_raw(lw_ws(j)) == 33
+          mark = 1
+        end
+        if mark == 0
+          colon = -1
+          for i 0 lw_wl(j)
+            if colon < 0
+              if lw_raw(lw_ws(j) + i) == 58
+                colon = i
+              end
+            end
+          end
+          if colon < 0
+            lw_sraw(lw_ws(j), lw_wl(j))
+            lw_sw(0x3436693a)
+            done = 1
+          else
+            ty = lw_pack(lw_ws(j) + colon + 1, lw_wl(j) - colon - 1)
+            if (ty & 0xffffff) == 0x667562
+              if lw_wl(j) - colon - 1 == 5
+                lw_sraw(lw_ws(j), colon)
+                lw_sw(0x6675623a)
+                done = 1
+              end
+            end
+          end
+        end
+      end
+    end
+    if done == 0
+      lw_sraw(lw_ws(j), lw_wl(j))
+    end
+  end
+  lw_oline(lw_mk(0, s))
+  ret 1
+endfn
+
+; one line, RAW[a .. e) without blanks around it or a comment: 1 when its core lines were written
+fn lw_line a:i64 e:i64 -> i64 !os
+  vset(VLSP, 0)
+  vset(VLNT, 0)
+  vset(VLAP, 0)
+  lw_words(a, e)
+  n = vget(VLWN)
+  k = lw_wv(0)
+  if k == 0x6e66
+    ret lw_fn(n)
+  end
+  ; if COND break, if COND cont
+  if k == 0x6669
+    if n u>= 3
+      last = lw_wv(n - 1)
+      tail = 0
+      if last == 0x6b61657262
+        tail = 1
+      end
+      if last == 0x746e6f63
+        tail = 1
+      end
+      if tail != 0
+        if lw_test(n - 1) == 0
+          s = vget(VLSP)
+          lw_sraw(a, lw_ws(n - 2) + lw_wl(n - 2) - a)
+          lw_oline(lw_mk(0, s))
+        end
+        lw_oword(last)
+        lw_oword(0x646e65)
+        ret 1
+      end
+    end
+  end
+  if lw_test(n) != 0
+    ret 1
+  end
+  if lw_for(n) != 0
+    ret 1
+  end
+  if lw_ret(n, e) != 0
+    ret 1
+  end
+  if lw_assign(a, e) != 0
+    ret 1
+  end
+  ret lw_callst(a, e)
+endfn
+
+; RAW to SRC, line by line
+fn lowerall !os
+  r = static RAW
+  s = static SRC
+  ; readall leaves the input in SRC, as it always did (NeOS has a readall of its own): it moves to RAW, and SRC is written anew
+  n = vget(VSRCLEN)
+  vset(VRAWLEN, n)
+  i = 0
+  while i * 8 < n
+    r.u64[i] = s.u64[i]
+    i += 1
+  end
+  vset(VTXW, n + 1)
+  p = 0
+  ln = 0
+  vset(VSRCLEN, 0)
+  while p u< n
+    ln += 1
+    vset(VLLN, ln)
+    vset(VLINE, ln)
+    e = p
+    while e u< n
+      if lw_raw(e) == 10 break
+      e += 1
+    end
+    nx = e + 1
+    tx = tx_line(p, e)
+    if tx != 0
+      p = tx
+      e = vget(VTXW)
+    end
+    se = p
+    while se u< e
+      if lw_raw(se) == 59 break
+      se += 1
+    end
+    sa = p
+    while lw_space(lw_at(sa, se)) != 0
+      sa += 1
+    end
+    while se u> sa
+      if lw_space(lw_raw(se - 1)) == 0 break
+      se -= 1
+    end
+    h = 0
+    if sa u< se
+      h = lw_line(sa, se)
+    end
+    if h == 0
+      lw_copy(p, e)
+    end
+    if tx != 0
+      vset(VTXW, tx)
+    end
+    p = nx
+  end
+  tx_statics()
+  vset(VLOW, 1)
+  vset(VLINE, 0)
+endfn
+
+; ---------------------------------------------------------------- texts and characters
+; "abc" and 'a' are taken out of a line before anything else looks at it, so no later step meets a blank, a comma or a ; inside them.
+; A character becomes its number. A text becomes the buf _qN, set on a line before from the static _TN, which starts with these
+; bytes; the same text is the same static everywhere. TXL: where each text begins and ends in RAW, quotes included.
+; The line without its texts is written behind the input in RAW (from VTXW on).
+; The core form of such a static is `static NAME hex 616263`.
+
+fn tx_put c !os
+  r = static RAW
+  p = vget(VTXW)
+  if p u>= 16777215
+    die(80)
+  end
+  r[p] = c
+  vset(VTXW, p + 1)
+endfn
+
+fn tx_num n !os
+  if n u>= 10
+    tx_num(udiv(n, 10))
+  end
+  tx_put(48 + urem(n, 10))
+endfn
+
+; the byte a text means at p; what follows it goes to VTXP
+fn tx_byte p e -> i64 !os
+  c = lw_at(p, e)
+  if c != 92
+    vset(VTXP, p + 1)
+    ret c
+  end
+  c = lw_at(p + 1, e)
+  vset(VTXP, p + 2)
+  if c == 'n'
+    ret 10
+  end
+  if c == 't'
+    ret 9
+  end
+  if c == 'r'
+    ret 13
+  end
+  if c == '0'
+    ret 0
+  end
+  if c == 92
+    ret c
+  end
+  if c == 34
+    ret c
+  end
+  if c == 39
+    ret c
+  end
+  if c != 'x'
+    die(109)
+  end
+  if lw_hex(lw_at(p + 2, e)) == 0
+    die(109)
+  end
+  if lw_hex(lw_at(p + 3, e)) == 0
+    die(109)
+  end
+  vset(VTXP, p + 4)
+  ret tx_nib(lw_at(p + 2, e)) * 16 + tx_nib(lw_at(p + 3, e))
+endfn
+
+fn tx_nib c -> i64
+  if c <= '9'
+    ret c - '0'
+  end
+  ret (c | 32) - 'a' + 10
+endfn
+
+; where the text or character that begins at p ends (behind its closing quote)
+fn tx_end p e -> i64 !os
+  q = lw_raw(p)
+  i = p + 1
+  while i < e
+    c = lw_raw(i)
+    if c == q
+      if i == p + 1
+        die(109)
+      end
+      ret i + 1
+    end
+    if c == 92
+      i += 1
+    end
+    i += 1
+  end
+  die(109)
+  ret 0
+endfn
+
+; a digit pair for every byte of the text RAW[p .. e), quotes included, by way of the function's caller: mode 0 to the scratch line,
+; mode 1 to SRC
+fn tx_hex p e mode !os
+  i = p + 1
+  while i < e - 1
+    b = tx_byte(i, e)
+    i = vget(VTXP)
+    j = 4
+    while j >= 0
+      d = (b >> j) & 15
+      if d > 9
+        d += 39
+      end
+      if mode == 0
+        tx_put(48 + d)
+      else
+        lw_oc(48 + d)
+      end
+      j -= 4
+    end
+  end
+endfn
+
+; the number of the text RAW[p .. e)
+fn tx_find p e -> i64 !os
+  l = static TXL
+  k = vget(VNTX)
+  j = 0
+  while j < k
+    a = l.u64[j * 3]
+    if l.u64[j * 3 + 1] - a == e - p
+      i = 0
+      while i < e - p
+        if lw_raw(a + i) != lw_raw(p + i) break
+        i += 1
+      end
+      if i == e - p
+        ret j
+      end
+    end
+    j += 1
+  end
+  if k >= 5000
+    die(30)
+  end
+  l.u64[k * 3] = p
+  l.u64[k * 3 + 1] = e
+  l.u64[k * 3 + 2] = vget(VLLN)
+  vset(VNTX, k + 1)
+  ret k
+endfn
+
+; the word at token place p of RAW is the packed word w (n letters), with a blank behind it
+fn tx_word p e w n -> i64
+  if lw_space(lw_at(p + n, e)) == 0
+    ret 0
+  end
+  if lw_pack(p, n) == w
+    ret 1
+  end
+  ret 0
+endfn
+
+; the line RAW[a .. e): without a text 0. Else its texts are taken out, the line is written to the scratch, the lines that set the _qN
+; go to SRC, and the scratch's start is the result (its end is VTXW)
+fn tx_line a e -> i64 !os
+  r = static RAW
+  i = a
+  while i < e
+    c = r[i]
+    if c == ';'
+      ret 0
+    end
+    if c == 34 break
+    if c == 39 break
+    i += 1
+  end
+  if i >= e
+    ret 0
+  end
+  w0 = vget(VTXW)
+  while lw_space(r[a]) != 0
+    a += 1
+  end
+  own = tx_word(a, e, K_STATIC, 6)
+  i = a
+  while i < e
+    c = r[i]
+    if c == ';' break
+    if c == 39
+      z = tx_end(i, e)
+      b = tx_byte(i + 1, e)
+      if vget(VTXP) != z - 1
+        die(109)
+      end
+      tx_num(b)
+      i = z
+    else
+    if c == 34
+      z = tx_end(i, e)
+      if own != 0
+        tx_put('h')
+        tx_put('e')
+        tx_put('x')
+        tx_put(' ')
+        tx_hex(i, z, 0)
+      else
+        k = tx_find(i, z)
+        tx_put('_')
+        tx_put('q')
+        tx_num(k)
+        tx_set(k)
+      end
+      i = z
+    else
+      tx_put(c)
+      i += 1
+    end
+    end
+  end
+  ret w0
+endfn
+
+; the line `_qK = static _TK`
+fn tx_set k !os
+  vset(VLSP, 0)
+  tx_name('q', k)
+  tx_src(0x203d20, 3)
+  tx_src(K_STATIC, 6)
+  lw_oc(' ')
+  tx_name('T', k)
+  lw_onl()
+endfn
+
+fn tx_src w n !os
+  i = 0
+  while i < n
+    lw_oc((w >> (i * 8)) & 255)
+    i += 1
+  end
+endfn
+
+fn tx_name c k !os
+  lw_oc('_')
+  lw_oc(c)
+  tx_dec(k)
+endfn
+
+fn tx_dec n !os
+  if n u>= 10
+    tx_dec(udiv(n, 10))
+  end
+  lw_oc(48 + urem(n, 10))
+endfn
+
+; behind the last line of the program: the statics that hold the texts
+fn tx_statics !os
+  l = static TXL
+  k = vget(VNTX)
+  j = 0
+  while j < k
+    vset(VLLN, l.u64[j * 3 + 2])
+    vset(VLINE, l.u64[j * 3 + 2])
+    tx_src(K_STATIC, 6)
+    lw_oc(' ')
+    tx_name('T', j)
+    tx_src(0x20786568 << 8 | 32, 5)
+    tx_hex(l.u64[j * 3], l.u64[j * 3 + 1], 1)
+    lw_onl()
+    j += 1
+  end
+endfn
+
+; ---- statics with contents. They lie behind all others, in one piece, eight bytes aligned; their bytes follow the code, and the start of
+; the program copies them over. TXI: for each its row in STA and where its digits begin and end in SRC
+
+; `static NAME hex 6162`: the size in bytes, noted as entry of TXI. It gets its address in tx_place
+fn tx_static k -> i64 !os
+  l = static TXI
+  n = tlen(3)
+  if n & 1 != 0
+    die(109)
+  end
+  j = vget(VNTXI)
+  l.u64[j * 2] = k
+  l.u64[j * 2 + 1] = tstart(3) | (n << 32)
+  vset(VNTXI, j + 1)
+  ret n >> 1
+endfn
+
+fn tx_place
+  l = static TXI
+  s = static STA
+  k = vget(VNTXI)
+  ad = vget(VDATA)
+  vset(VTXA, ad)
+  j = 0
+  while j < k
+    i = l.u64[j * 2]
+    s.u64[i * 4 + 2] = ad
+    ad = (ad + s.u64[i * 4 + 3] + 7) & -8
+    j += 1
+  end
+  vset(VTXN, ad - vget(VTXA))
+  vset(VDATA, (ad + 15) & -16)
+endfn
+
+; in the start of the program: cld ; lea rsi, the bytes ; mov rdi, the statics ; mov ecx, length ; rep movsb
+fn tx_start
+  if vget(VNTXI) == 0
+    ret
+  end
+  e1(252)
+  e3(72, 141, 53)
+  vset(VTXH, here())
+  e4(0)
+  e3(72, 191, vget(VTXA))
+  eb(7, vget(VTXA) >> 8)
+  e1(185)
+  e4(vget(VTXN))
+  e3(243, 164, 144)
+endfn
+
+; the bytes, behind the code
+fn tx_bytes
+  l = static TXI
+  s = static SRC
+  k = vget(VNTXI)
+  if k == 0
+    ret
+  end
+  patch(vget(VTXH), here())
+  j = 0
+  while j < k
+    x = l.u64[j * 2 + 1]
+    p = x & 0xffffffff
+    e = p + (x >> 32)
+    n = 0
+    while p < e
+      e1(tx_nib(s[p]) * 16 + tx_nib(s[p + 1]))
+      p += 2
+      n += 1
+    end
+    while n & 7 != 0
+      e1(0)
+      n += 1
+    end
+    j += 1
+  end
+endfn
 
 ; ---------------------------------------------------------------- cells, errors
 fn vget k:i64 -> i64
@@ -266,28 +2644,818 @@ fn outn n:i64 !os
   syscall 1 2 w
 endfn
 
-; "pc: error E line N" on stderr, exit status 1
+; up to eight letters packed in one number, lowest byte first
+fn errw w:i64 !os
+  x = w
+  loop
+    if eq x 0
+      break
+    end
+    c = and x 255
+    call outc c
+    x = shr x 8
+  end
+endfn
+
+; errors-begin: written by tools/gen_pcerr.py from selfhost/errors.txt, do not edit
+fn errtext e:i64 !os
+  if eq e 2
+    ; more than 30 words on one line
+    call errw 0x6168742065726f6d
+    call errw 0x726f77203033206e
+    call errw 0x6e6f206e6f207364
+    call errw 0x656e696c2065
+  end
+  if eq e 3
+    ; a digit that does not belong in this number
+    call errw 0x2074696769642061
+    call errw 0x656f642074616874
+    call errw 0x656220746f6e2073
+    call errw 0x206e6920676e6f6c
+    call errw 0x6d756e2073696874
+    call errw 0x726562
+  end
+  if eq e 4
+    ; a name that is not a number and not a constant
+    call errw 0x7420656d616e2061
+    call errw 0x6e20736920746168
+    call errw 0x6d756e206120746f
+    call errw 0x20646e6120726562
+    call errw 0x6f63206120746f6e
+    call errw 0x746e6174736e
+  end
+  if eq e 5
+    ; a capability pc does not know, or more than 63 of them
+    call errw 0x6962617061632061
+    call errw 0x206370207974696c
+    call errw 0x746f6e2073656f64
+    call errw 0x6f202c776f6e6b20
+    call errw 0x742065726f6d2072
+    call errw 0x6f203336206e6168
+    call errw 0x6d6568742066
+  end
+  if eq e 6
+    ; too many names in one function
+    call errw 0x796e616d206f6f74
+    call errw 0x692073656d616e20
+    call errw 0x756620656e6f206e
+    call errw 0x6e6f6974636e
+  end
+  if eq e 7
+    ; this name already holds the other kind of value (number or buffer)
+    call errw 0x6d616e2073696874
+    call errw 0x646165726c612065
+    call errw 0x2073646c6f682079
+    call errw 0x6568746f20656874
+    call errw 0x6f20646e696b2072
+    call errw 0x2065756c61762066
+    call errw 0x207265626d756e28
+    call errw 0x656666756220726f
+    call errw 0x2972
+  end
+  if eq e 8
+    ; a buffer name that was never set
+    call errw 0x7265666675622061
+    call errw 0x687420656d616e20
+    call errw 0x6e20736177207461
+    call errw 0x7465732072657665
+  end
+  if eq e 9
+    ; a number used where a buffer is needed
+    call errw 0x7265626d756e2061
+    call errw 0x6877206465737520
+    call errw 0x7562206120657265
+    call errw 0x2073692072656666
+    call errw 0x64656465656e
+  end
+  if eq e 10
+    ; a buffer used where a number is needed
+    call errw 0x7265666675622061
+    call errw 0x6877206465737520
+    call errw 0x756e206120657265
+    call errw 0x207369207265626d
+    call errw 0x64656465656e
+  end
+  if eq e 11
+    ; a word that is not a comparison (eq ne lt le gt ge ult ule ugt uge)
+    call errw 0x742064726f772061
+    call errw 0x6e20736920746168
+    call errw 0x6d6f63206120746f
+    call errw 0x206e6f7369726170
+    call errw 0x6c20656e20716528
+    call errw 0x20746720656c2074
+    call errw 0x7520746c75206567
+    call errw 0x752074677520656c
+    call errw 0x296567
+  end
+  if eq e 12
+    ; blocks nested more than 200 deep
+    call errw 0x6e20736b636f6c62
+    call errw 0x6f6d206465747365
+    call errw 0x206e616874206572
+    call errw 0x7065656420303032
+  end
+  if eq e 13
+    ; too many break or ret jumps in one function
+    call errw 0x796e616d206f6f74
+    call errw 0x6f206b6165726220
+    call errw 0x756a207465722072
+    call errw 0x6f206e692073706d
+    call errw 0x74636e756620656e
+    call errw 0x6e6f69
+  end
+  if eq e 14
+    ; too many calls in the program
+    call errw 0x796e616d206f6f74
+    call errw 0x6920736c6c616320
+    call errw 0x727020656874206e
+    call errw 0x6d6172676f
+  end
+  if eq e 20
+    ; fn needs a name
+    call errw 0x736465656e206e66
+    call errw 0x656d616e206120
+  end
+  if eq e 21
+    ; more than 8000 functions
+    call errw 0x6168742065726f6d
+    call errw 0x662030303038206e
+    call errw 0x736e6f6974636e75
+  end
+  if eq e 22
+    ; this name is defined twice
+    call errw 0x6d616e2073696874
+    call errw 0x6665642073692065
+    call errw 0x6977742064656e69
+    call errw 0x6563
+  end
+  if eq e 23
+    ; a result can only be i64
+    call errw 0x746c757365722061
+    call errw 0x6c6e6f206e616320
+    call errw 0x3436692065622079
+  end
+  if eq e 24
+    ; a parameter needs a type: name:i64 or name:buf
+    call errw 0x656d617261702061
+    call errw 0x6465656e20726574
+    call errw 0x6570797420612073
+    call errw 0x693a656d616e203a
+    call errw 0x616e20726f203436
+    call errw 0x6675623a656d
+  end
+  if eq e 25
+    ; a parameter type pc does not know (it has i64 and buf)
+    call errw 0x656d617261702061
+    call errw 0x6570797420726574
+    call errw 0x73656f6420637020
+    call errw 0x6f6e6b20746f6e20
+    call errw 0x6168207469282077
+    call errw 0x6e61203436692073
+    call errw 0x296675622064
+  end
+  if eq e 26
+    ; too many parameters: six registers, and a buffer takes two
+    call errw 0x796e616d206f6f74
+    call errw 0x74656d6172617020
+    call errw 0x786973203a737265
+    call errw 0x6574736967657220
+    call errw 0x20646e61202c7372
+    call errw 0x7265666675622061
+    call errw 0x742073656b617420
+    call errw 0x6f77
+  end
+  if eq e 27
+    ; const needs a name and a value
+    call errw 0x656e2074736e6f63
+    call errw 0x616e206120736465
+    call errw 0x6120646e6120656d
+    call errw 0x65756c617620
+  end
+  if eq e 28
+    ; more than 16000 constants
+    call errw 0x6168742065726f6d
+    call errw 0x203030303631206e
+    call errw 0x746e6174736e6f63
+    call errw 0x73
+  end
+  if eq e 29
+    ; static needs a name and a size (mmio also an address)
+    call errw 0x6e20636974617473
+    call errw 0x6e20612073646565
+    call errw 0x20646e6120656d61
+    call errw 0x2820657a69732061
+    call errw 0x736c61206f696d6d
+    call errw 0x646461206e61206f
+    call errw 0x2973736572
+  end
+  if eq e 30
+    ; more than 8000 statics or 5000 texts
+    call errw 0x6168742065726f6d
+    call errw 0x732030303038206e
+    call errw 0x6f20736369746174
+    call errw 0x7420303030352072
+    call errw 0x73747865
+  end
+  if eq e 31
+    ; a static of size 0 or over 1 GiB
+    call errw 0x6369746174732061
+    call errw 0x657a697320666f20
+    call errw 0x766f20726f203020
+    call errw 0x4269472031207265
+  end
+  if eq e 32
+    ; fn inside a function: an endfn is missing above
+    call errw 0x6469736e69206e66
+    call errw 0x636e756620612065
+    call errw 0x6e61203a6e6f6974
+    call errw 0x69206e66646e6520
+    call errw 0x6e697373696d2073
+    call errw 0x65766f62612067
+  end
+  if eq e 33
+    ; endfn with no function open
+    call errw 0x6977206e66646e65
+    call errw 0x7566206f6e206874
+    call errw 0x6f206e6f6974636e
+    call errw 0x6e6570
+  end
+  if eq e 34
+    ; endfn while a block is still open: an end is missing
+    call errw 0x6877206e66646e65
+    call errw 0x6c62206120656c69
+    call errw 0x73207369206b636f
+    call errw 0x65706f206c6c6974
+    call errw 0x6e65206e61203a6e
+    call errw 0x73696d2073692064
+    call errw 0x676e6973
+  end
+  if eq e 35
+    ; a function with a result must end in ret
+    call errw 0x6974636e75662061
+    call errw 0x2068746977206e6f
+    call errw 0x746c757365722061
+    call errw 0x6e65207473756d20
+    call errw 0x746572206e692064
+  end
+  if eq e 40
+    ; more than six registers of arguments in a call
+    call errw 0x6168742065726f6d
+    call errw 0x657220786973206e
+    call errw 0x2073726574736967
+    call errw 0x6d7567726120666f
+    call errw 0x206e692073746e65
+    call errw 0x6c6c61632061
+  end
+  if eq e 41
+    ; a function that does not exist
+    call errw 0x6974636e75662061
+    call errw 0x2074616874206e6f
+    call errw 0x746f6e2073656f64
+    call errw 0x747369786520
+  end
+  if eq e 42
+    ; wrong number of arguments for this function
+    call errw 0x756e20676e6f7277
+    call errw 0x20666f207265626d
+    call errw 0x746e656d75677261
+    call errw 0x687420726f662073
+    call errw 0x74636e7566207369
+    call errw 0x6e6f69
+  end
+  if eq e 43
+    ; the function called needs a capability this function does not have
+    call errw 0x636e756620656874
+    call errw 0x6c6163206e6f6974
+    call errw 0x6465656e2064656c
+    call errw 0x6170616320612073
+    call errw 0x74207974696c6962
+    call errw 0x636e756620736968
+    call errw 0x656f64206e6f6974
+    call errw 0x616820746f6e2073
+    call errw 0x6576
+  end
+  if eq e 44
+    ; syscall needs !os on this function
+    call errw 0x206c6c6163737973
+    call errw 0x6f2120736465656e
+    call errw 0x696874206e6f2073
+    call errw 0x6974636e75662073
+    call errw 0x6e6f
+  end
+  if eq e 45
+    ; this operation needs a capability this function does not have
+    call errw 0x65706f2073696874
+    call errw 0x6e206e6f69746172
+    call errw 0x6320612073646565
+    call errw 0x74696c6962617061
+    call errw 0x6620736968742079
+    call errw 0x206e6f6974636e75
+    call errw 0x746f6e2073656f64
+    call errw 0x6576616820
+  end
+  if eq e 46
+    ; in needs: x = in8 PORT (or in16, in32)
+    call errw 0x736465656e206e69
+    call errw 0x6e69203d2078203a
+    call errw 0x282054524f502038
+    call errw 0x2c36316e6920726f
+    call errw 0x2932336e6920
+  end
+  if eq e 47
+    ; out needs: out8 PORT VALUE (or out16, out32)
+    call errw 0x6465656e2074756f
+    call errw 0x203874756f203a73
+    call errw 0x4c41562054524f50
+    call errw 0x6f20726f28204555
+    call errw 0x756f202c36317475
+    call errw 0x29323374
+  end
+  if eq e 48
+    ; no syscall in a bare program
+    call errw 0x6163737973206f6e
+    call errw 0x2061206e69206c6c
+    call errw 0x6f72702065726162
+    call errw 0x6d617267
+  end
+  if eq e 49
+    ; rdtsc takes nothing: x = rdtsc
+    call errw 0x6174206373746472
+    call errw 0x68746f6e2073656b
+    call errw 0x3d2078203a676e69
+    call errw 0x637374647220
+  end
+  if eq e 50
+    ; this function gives no result to assign
+    call errw 0x6e75662073696874
+    call errw 0x6967206e6f697463
+    call errw 0x72206f6e20736576
+    call errw 0x6f7420746c757365
+    call errw 0x6e676973736120
+  end
+  if eq e 51
+    ; slice needs: w = slice BUF START LENGTH
+    call errw 0x656e206563696c73
+    call errw 0x3d2077203a736465
+    call errw 0x42206563696c7320
+    call errw 0x5452415453204655
+    call errw 0x4854474e454c20
+  end
+  if eq e 52
+    ; no static or mmio of this name
+    call errw 0x6974617473206f6e
+    call errw 0x696d6d20726f2063
+    call errw 0x69687420666f206f
+    call errw 0x656d616e2073
+  end
+  if eq e 53
+    ; a load needs: x = ld8 BUF INDEX
+    call errw 0x6e2064616f6c2061
+    call errw 0x2078203a73646565
+    call errw 0x55422038646c203d
+    call errw 0x5845444e492046
+  end
+  if eq e 54
+    ; an operation pc does not know, or with the wrong number of values
+    call errw 0x617265706f206e61
+    call errw 0x206370206e6f6974
+    call errw 0x746f6e2073656f64
+    call errw 0x6f202c776f6e6b20
+    call errw 0x7420687469772072
+    call errw 0x676e6f7277206568
+    call errw 0x207265626d756e20
+    call errw 0x65756c617620666f
+    call errw 0x73
+  end
+  if eq e 55
+    ; an operation on one value that pc does not know
+    call errw 0x617265706f206e61
+    call errw 0x206e6f206e6f6974
+    call errw 0x756c617620656e6f
+    call errw 0x7020746168742065
+    call errw 0x6e2073656f642063
+    call errw 0x776f6e6b20746f
+  end
+  if eq e 56
+    ; an assignment pc cannot read
+    call errw 0x6769737361206e61
+    call errw 0x637020746e656d6e
+    call errw 0x20746f6e6e616320
+    call errw 0x64616572
+  end
+  if eq e 57
+    ; a number assigned to a name that holds a buffer
+    call errw 0x7265626d756e2061
+    call errw 0x656e676973736120
+    call errw 0x6e2061206f742064
+    call errw 0x7461687420656d61
+    call errw 0x612073646c6f6820
+    call errw 0x72656666756220
+  end
+  if eq e 58
+    ; a store needs: st8 BUF INDEX VALUE
+    call errw 0x2065726f74732061
+    call errw 0x73203a736465656e
+    call errw 0x4920465542203874
+    call errw 0x4c4156205845444e
+    call errw 0x4555
+  end
+  if eq e 60
+    ; end with no block open
+    call errw 0x6874697720646e65
+    call errw 0x636f6c62206f6e20
+    call errw 0x6e65706f206b
+  end
+  if eq e 61
+    ; ret needs a value in a function with a result
+    call errw 0x6465656e20746572
+    call errw 0x756c617620612073
+    call errw 0x662061206e692065
+    call errw 0x206e6f6974636e75
+    call errw 0x7220612068746977
+    call errw 0x746c757365
+  end
+  if eq e 62
+    ; ret with a value in a function with no result
+    call errw 0x6874697720746572
+    call errw 0x65756c6176206120
+    call errw 0x75662061206e6920
+    call errw 0x77206e6f6974636e
+    call errw 0x72206f6e20687469
+    call errw 0x746c757365
+  end
+  if eq e 63
+    ; if needs: if CC A B
+    call errw 0x736465656e206669
+    call errw 0x204343206669203a
+    call errw 0x422041
+  end
+  if eq e 64
+    ; else with no if
+    call errw 0x7469772065736c65
+    call errw 0x6669206f6e2068
+  end
+  if eq e 65
+    ; while needs: while CC A B
+    call errw 0x656e20656c696877
+    call errw 0x696877203a736465
+    call errw 0x204120434320656c
+    call errw 0x42
+  end
+  if eq e 66
+    ; for needs: for I FROM TO (and a step)
+    call errw 0x6465656e20726f66
+    call errw 0x4920726f66203a73
+    call errw 0x4f54204d4f524620
+    call errw 0x206120646e612820
+    call errw 0x2970657473
+  end
+  if eq e 67
+    ; break outside a loop
+    call errw 0x756f206b61657262
+    call errw 0x2061206564697374
+    call errw 0x706f6f6c
+  end
+  if eq e 68
+    ; continue outside a loop block
+    call errw 0x65756e69746e6f63
+    call errw 0x6564697374756f20
+    call errw 0x20706f6f6c206120
+    call errw 0x6b636f6c62
+  end
+  if eq e 69
+    ; assert needs: assert CC A B
+    call errw 0x6e20747265737361
+    call errw 0x7361203a73646565
+    call errw 0x2043432074726573
+    call errw 0x422041
+  end
+  if eq e 70
+    ; a statement pc does not know
+    call errw 0x6d65746174732061
+    call errw 0x6420637020746e65
+    call errw 0x20746f6e2073656f
+    call errw 0x776f6e6b
+  end
+  if eq e 80
+    ; the source is over 16 MiB
+    call errw 0x72756f7320656874
+    call errw 0x766f207369206563
+    call errw 0x694d203631207265
+    call errw 0x42
+  end
+  if eq e 81
+    ; the source could not be read
+    call errw 0x72756f7320656874
+    call errw 0x646c756f63206563
+    call errw 0x20656220746f6e20
+    call errw 0x64616572
+  end
+  if eq e 82
+    ; import is not supported: join the files before compiling
+    call errw 0x692074726f706d69
+    call errw 0x757320746f6e2073
+    call errw 0x3a646574726f7070
+    call errw 0x6874206e696f6a20
+    call errw 0x2073656c69662065
+    call errw 0x632065726f666562
+    call errw 0x676e696c69706d6f
+  end
+  if eq e 83
+    ; a statement outside any function
+    call errw 0x6d65746174732061
+    call errw 0x7374756f20746e65
+    call errw 0x20796e6120656469
+    call errw 0x6e6f6974636e7566
+  end
+  if eq e 84
+    ; the file ends inside a function: an endfn is missing
+    call errw 0x656c696620656874
+    call errw 0x6e692073646e6520
+    call errw 0x6620612065646973
+    call errw 0x3a6e6f6974636e75
+    call errw 0x66646e65206e6120
+    call errw 0x73696d207369206e
+    call errw 0x676e6973
+  end
+  if eq e 85
+    ; target needs one word: bare or user
+    call errw 0x6e20746567726174
+    call errw 0x656e6f2073646565
+    call errw 0x62203a64726f7720
+    call errw 0x7520726f20657261
+    call errw 0x726573
+  end
+  if eq e 86
+    ; target must come before every function and static
+    call errw 0x6d20746567726174
+    call errw 0x656d6f6320747375
+    call errw 0x2065726f66656220
+    call errw 0x7566207972657665
+    call errw 0x61206e6f6974636e
+    call errw 0x697461747320646e
+    call errw 0x63
+  end
+  if eq e 87
+    ; map needs one number from 3 to 9
+    call errw 0x6465656e2070616d
+    call errw 0x756e20656e6f2073
+    call errw 0x6f7266207265626d
+    call errw 0x39206f742033206d
+  end
+  if eq e 90
+    ; there is no function main
+    call errw 0x7369206572656874
+    call errw 0x636e7566206f6e20
+    call errw 0x69616d206e6f6974
+    call errw 0x6e
+  end
+  if eq e 91
+    ; main takes nothing and gives an i64
+    call errw 0x6b6174206e69616d
+    call errw 0x6968746f6e207365
+    call errw 0x6720646e6120676e
+    call errw 0x206e612073657669
+    call errw 0x343669
+  end
+  if eq e 92
+    ; a function is called but was never written
+    call errw 0x6974636e75662061
+    call errw 0x6163207369206e6f
+    call errw 0x7475622064656c6c
+    call errw 0x76656e2073617720
+    call errw 0x7474697277207265
+    call errw 0x6e65
+  end
+  if eq e 93
+    ; the program could not be written out
+    call errw 0x676f727020656874
+    call errw 0x6c756f63206d6172
+    call errw 0x656220746f6e2064
+    call errw 0x6e65747469727720
+    call errw 0x74756f20
+  end
+  if eq e 94
+    ; the program is too large for its target
+    call errw 0x676f727020656874
+    call errw 0x74207369206d6172
+    call errw 0x656772616c206f6f
+    call errw 0x73746920726f6620
+    call errw 0x74656772617420
+  end
+  if eq e 95
+    ; an interrupt function takes nothing and gives nothing
+    call errw 0x7265746e69206e61
+    call errw 0x6e75662074707572
+    call errw 0x6174206e6f697463
+    call errw 0x68746f6e2073656b
+    call errw 0x20646e6120676e69
+    call errw 0x6f6e207365766967
+    call errw 0x676e696874
+  end
+  if eq e 96
+    ; an interrupt function cannot be called
+    call errw 0x7265746e69206e61
+    call errw 0x6e75662074707572
+    call errw 0x6163206e6f697463
+    call errw 0x20656220746f6e6e
+    call errw 0x64656c6c6163
+  end
+  if eq e 97
+    ; iframe only inside an interrupt function
+    call errw 0x6f20656d61726669
+    call errw 0x69736e6920796c6e
+    call errw 0x6e69206e61206564
+    call errw 0x2074707572726574
+    call errw 0x6e6f6974636e7566
+  end
+  if eq e 98
+    ; a hardware operation with the wrong number of words
+    call errw 0x6177647261682061
+    call errw 0x617265706f206572
+    call errw 0x746977206e6f6974
+    call errw 0x7277206568742068
+    call errw 0x626d756e20676e6f
+    call errw 0x6f7720666f207265
+    call errw 0x736472
+  end
+  if eq e 100
+    ; a sign the compact form does not know
+    call errw 0x74206e6769732061
+    call errw 0x61706d6f63206568
+    call errw 0x206d726f66207463
+    call errw 0x746f6e2073656f64
+    call errw 0x776f6e6b20
+  end
+  if eq e 101
+    ; a line too long or too deep for the compact form
+    call errw 0x7420656e696c2061
+    call errw 0x20676e6f6c206f6f
+    call errw 0x64206f6f7420726f
+    call errw 0x20726f6620706565
+    call errw 0x706d6f6320656874
+    call errw 0x6d726f6620746361
+  end
+  if eq e 102
+    ; an expression that needs more than 62 temporaries
+    call errw 0x6572707865206e61
+    call errw 0x6874206e6f697373
+    call errw 0x736465656e207461
+    call errw 0x68742065726f6d20
+    call errw 0x6574203236206e61
+    call errw 0x65697261726f706d
+    call errw 0x73
+  end
+  if eq e 103
+    ; an expression that stops short
+    call errw 0x6572707865206e61
+    call errw 0x6874206e6f697373
+    call errw 0x73706f7473207461
+    call errw 0x74726f687320
+  end
+  if eq e 104
+    ; a test with no comparison in it
+    call errw 0x7720747365742061
+    call errw 0x63206f6e20687469
+    call errw 0x6f73697261706d6f
+    call errw 0x7469206e69206e
+  end
+  if eq e 105
+    ; words left over after an expression
+    call errw 0x656c207364726f77
+    call errw 0x207265766f207466
+    call errw 0x6e61207265746661
+    call errw 0x7373657270786520
+    call errw 0x6e6f69
+  end
+  if eq e 106
+    ; a float literal pc cannot read, or one of over 800 digits
+    call errw 0x2074616f6c662061
+    call errw 0x206c61726574696c
+    call errw 0x6f6e6e6163206370
+    call errw 0x202c646165722074
+    call errw 0x6f20656e6f20726f
+    call errw 0x38207265766f2066
+    call errw 0x7469676964203030
+    call errw 0x73
+  end
+  if eq e 107
+    ; a vector operation with the wrong number of buffers or values
+    call errw 0x726f746365762061
+    call errw 0x6974617265706f20
+    call errw 0x2068746977206e6f
+    call errw 0x6e6f727720656874
+    call errw 0x7265626d756e2067
+    call errw 0x6666756220666f20
+    call errw 0x7620726f20737265
+    call errw 0x7365756c61
+  end
+  if eq e 108
+    ; this name was set inside a block that has ended: set it before the block
+    call errw 0x6d616e2073696874
+    call errw 0x6573207361772065
+    call errw 0x656469736e692074
+    call errw 0x6b636f6c62206120
+    call errw 0x6168207461687420
+    call errw 0x3a6465646e652073
+    call errw 0x2074692074657320
+    call errw 0x742065726f666562
+    call errw 0x6b636f6c62206568
+  end
+  if eq e 109
+    ; a text or character that is empty, has no end, or has a \ that means nothing
+    call errw 0x6f20747865742061
+    call errw 0x6361726168632072
+    call errw 0x7461687420726574
+    call errw 0x74706d6520736920
+    call errw 0x6e20736168202c79
+    call errw 0x6f202c646e65206f
+    call errw 0x2061207361682072
+    call errw 0x6d2074616874205c
+    call errw 0x746f6e20736e6165
+    call errw 0x676e6968
+  end
+endfn
+; errors-end
+
+; line ln of the text t (n bytes), indented by two spaces; nothing when there is no such line
+fn errline t:buf n:i64 ln:i64 !os
+  i = 0
+  k = 1
+  loop
+    if uge i n
+      break
+    end
+    if eq k ln
+      break
+    end
+    c = ld8 t i
+    if eq c 10
+      k = add k 1
+    end
+    i = add i 1
+  end
+  if ult i n
+    call outc 32
+    call outc 32
+    m = 0
+    loop
+      if uge i n
+        break
+      end
+      c = ld8 t i
+      if eq c 10
+        break
+      end
+      if uge m 200
+        break
+      end
+      if ult c 32
+        c = 32
+      end
+      call outc c
+      i = add i 1
+      m = add m 1
+    end
+    call outc 10
+  end
+endfn
+
+; "pc: error E line N: what it means" on stderr, then the line itself, exit status 1.
+; Errors 90 to 94 are about the whole program and name no line.
 fn die e:i64 !os
-  call outc 112
-  call outc 99
-  call outc 58
-  call outc 32
-  call outc 101
-  call outc 114
-  call outc 114
-  call outc 111
+  t = static RAW
+  call errw 0x6f727265203a6370
   call outc 114
   call outc 32
   call outn e
-  call outc 32
-  call outc 108
-  call outc 105
-  call outc 110
-  call outc 101
-  call outc 32
   ln = call vget VLINE
-  call outn ln
+  ; after the compact form was lowered a line of SRC is not a line of the input: LMAP knows which it came from
+  low = call vget VLOW
+  if ne low 0
+    if ne ln 0
+      m = static LMAP
+      k = sub ln 1
+      ln = ld32 m k
+    end
+  end
+  if uge e 90
+    if ule e 94
+      ln = 0
+    end
+  end
+  if ne ln 0
+    call errw 0x20656e696c20
+    call outn ln
+  end
+  call outc 58
+  call outc 32
+  call errtext e
   call outc 10
+  if ne ln 0
+    n = call vget VRAWLEN
+    call errline t n ln
+  end
   syscall 60 1
 endfn
 
@@ -474,6 +3642,11 @@ fn num i:i64 -> i64 !os
   a = call tstart i
   n = call tlen i
   e = add a n
+  fl = call fl_is a e
+  if ne fl 0
+    r = call fl_num a e
+    ret r
+  end
   neg = 0
   c = ld8 s a
   if eq c 45
@@ -559,7 +3732,7 @@ fn cval i:i64 -> i64 !os
   else
     j = call findcon i
     if lt j 0
-      call die 4
+      call noname i 4
     end
     c = static CON
     b = mul j 3
@@ -648,6 +3821,43 @@ fn capbit pv:i64 -> i64 !os
 endfn
 
 ; ---------------------------------------------------------------- locals: [name off, name len, slot, type]
+; the names nl .. VNLOC - 1 end here with their block. They are remembered, so that a later use can be told why it fails.
+; Not inside a function compiled in place: its names are not the ones the caller wrote.
+fn bury nl
+  l = static LOC
+  g = static DEAD
+  k = vget(VNDEAD)
+  e = vget(VNLOC)
+  if vget(VFLOOR) != 0
+    ret
+  end
+  j = nl
+  while j < e
+    if k < 4096
+      g.u64[k * 2] = l.u64[j * 4]
+      g.u64[k * 2 + 1] = l.u64[j * 4 + 1]
+      k += 1
+    end
+    j += 1
+  end
+  vset(VNDEAD, k)
+endfn
+
+; error e for the unknown name at token i; error 108 when the name was set in a block of this function that has ended
+fn noname i e !os
+  g = static DEAD
+  a = tstart(i)
+  n = tlen(i)
+  k = vget(VNDEAD)
+  while k > 0
+    k -= 1
+    if same(a, n, g.u64[k * 2], g.u64[k * 2 + 1]) != 0
+      die(108)
+    end
+  end
+  die(e)
+endfn
+
 fn findloc i:i64 -> i64
   l = static LOC
   a = call tstart i
@@ -736,7 +3946,7 @@ endfn
 fn bufslot i:i64 -> i64 !os
   j = call findloc i
   if lt j 0
-    call die 8
+    call noname i 8
   end
   t = call lget j 3
   if eq t 0
@@ -1724,14 +4934,27 @@ fn static1 mm:i64 !os
     call mmio1
     ret
   end
+  hx = 0
+  if eq nt 4
+    v = call tv 2
+    if eq v K_HEX
+      hx = 1
+      nt = 3
+    end
+  end
   if ne nt 3
     call die 29
   end
   k = call vget VNSTA
-  if uge k 2000
+  if uge k 8000
     call die 30
   end
-  x = call cval 2
+  x = 0
+  if ne hx 0
+    x = call tx_static k
+  else
+    x = call cval 2
+  end
   if eq x 0
     call die 31
   end
@@ -1755,10 +4978,12 @@ fn static1 mm:i64 !os
   st64 c b ad
   b = add b 1
   st64 c b x
-  ad = add ad x
-  ad = add ad 15
-  ad = and ad -16
-  call vset VDATA ad
+  if eq hx 0
+    ad = add ad x
+    ad = add ad 15
+    ad = and ad -16
+    call vset VDATA ad
+  end
   k = add k 1
   call vset VNSTA k
 endfn
@@ -1931,6 +5156,7 @@ fn beginfn !os
   call vset VCURFN fi
   h = call here
   call fset fi 2 h
+  call vset VNDEAD 0
   fk = call fget fi 8
   call prescan
   call pickregs fk
@@ -2928,6 +6154,10 @@ fn scanline v:i64 nt:i64 !os
   if eq op K_INT
     call callnow 1
   end
+  x = call vec_of op
+  if ne x 0
+    call callnow 1
+  end
   if eq op K_STATIC
     i = nt
   end
@@ -3759,7 +6989,6 @@ fn dosys i:i64 !os
   end
 endfn
 
-; bounds check for an element access: rcx = index (from token ii), rax = ptr of buf slot sl; width shift k
 ; x = OP ...  kernel hardware value forms (all need !hw); 1 if v was one of them
 fn hwval v:i64 nt:i64 -> i64 !os
   r = 0
@@ -4126,6 +7355,7 @@ fn hwstmt v:i64 nt:i64 -> i64 !os
   ret r
 endfn
 
+; bounds check for an element access: rcx = index (from token ii), rax = ptr of buf slot sl; width shift k
 fn bounds sl:i64 ii:i64 k:i64 !os
   call opnd ii 1
   l1 = add sl 1
@@ -4763,6 +7993,1237 @@ fn binop v:i64 -> i64
   ret r
 endfn
 
+; ---------------------------------------------------------------- floating point
+; A float is its bit pattern in an i64, as in the reference, so whole-number operations and float operations mix freely on one
+; value. A literal becomes its bits here with whole numbers only (FBN is one long number, 32 bits to a cell, lowest first),
+; rounded to the nearest and to even on a tie. The operations go through xmm0 and xmm1 and give one NaN, the same on every machine.
+
+; 1 when the token SRC[a .. e) is a float literal: a decimal number with a point, an exponent or the mark f or f32
+fn fl_is a e -> i64
+  s = static SRC
+  if a < e
+    if s[a] == 45
+      a += 1
+    end
+  end
+  if a + 1 < e
+    if s[a] == 48
+      if s[a + 1] == 120
+        ret 0
+      end
+    end
+  end
+  r = 0
+  while a < e
+    c = s[a] | 32
+    if c == 46
+      r = 1
+    end
+    if c == 101
+      r = 1
+    end
+    if c == 102
+      r = 1
+    end
+    a += 1
+  end
+  ret r
+endfn
+
+; FBN (n cells) times m plus c; gives the new n
+fn fb_mul n m c -> i64 !os
+  b = static FBN
+  i = 0
+  while i < n
+    x = b.u64[i] * m + c
+    b.u64[i] = x & 0xffffffff
+    c = x >> 32
+    i += 1
+  end
+  if c != 0
+    if n u>= 1000
+      die(106)
+    end
+    b.u64[n] = c
+    n += 1
+  end
+  ret n
+endfn
+
+; FBN divided by m; gives the remainder
+fn fb_div n m -> i64
+  b = static FBN
+  r = 0
+  i = n
+  while i > 0
+    i -= 1
+    x = (r << 32) | b.u64[i]
+    b.u64[i] = udiv(x, m)
+    r = urem(x, m)
+  end
+  ret r
+endfn
+
+; FBN times 2^k; gives the new n
+fn fb_shl n k -> i64 !os
+  b = static FBN
+  n = fb_mul(n, 1 << (k & 31), 0)
+  q = k >> 5
+  if n + q u>= 1000
+    die(106)
+  end
+  i = n
+  while i > 0
+    i -= 1
+    b.u64[i + q] = b.u64[i]
+  end
+  i = 0
+  while i < q
+    b.u64[i] = 0
+    i += 1
+  end
+  ret n + q
+endfn
+
+; bit i of FBN; 0 outside it
+fn fb_bit n i -> i64
+  b = static FBN
+  if i < 0
+    ret 0
+  end
+  if (i >> 5) >= n
+    ret 0
+  end
+  ret (b.u64[i >> 5] >> (i & 31)) & 1
+endfn
+
+; the bits of an f64 as the bits of the nearest f32
+fn fl_to32 x -> i64
+  sg = (x >> 63) << 31
+  ex = (x >> 52) & 2047
+  if ex == 0
+    ret sg
+  end
+  if ex == 2047
+    ret sg | 0x7f800000
+  end
+  ex -= 1023
+  if ex > 127
+    ret sg | 0x7f800000
+  end
+  m = (x & 0xfffffffffffff) | (1 << 52)
+  lsb = ex - 23
+  if lsb < -149
+    lsb = -149
+  end
+  sh = lsb - (ex - 52)
+  if sh > 60
+    ret sg
+  end
+  r = m >> sh
+  half = (m >> (sh - 1)) & 1
+  rest = m & ((1 << (sh - 1)) - 1)
+  if half != 0
+    if rest != 0
+      r += 1
+    else
+      r += r & 1
+    end
+  end
+  if ex >= -126
+    r = ((ex + 127) << 23) + (r - (1 << 23))
+  end
+  ret sg | r
+endfn
+
+; the bits of the float literal SRC[a .. e)
+fn fl_num a e -> i64 !os
+  s = static SRC
+  neg = 0
+  if s[a] == 45
+    neg = 1
+    a += 1
+  end
+  is32 = 0
+  if e - a > 3
+    if s[e - 3] == 102
+      if s[e - 2] == 51
+        if s[e - 1] == 50
+          is32 = 1
+          e -= 3
+        end
+      end
+    end
+  end
+  if is32 == 0
+    if s[e - 1] == 102
+      e -= 1
+    end
+  end
+  ; the digits, as one whole number, and where the point was
+  n = 0
+  nd = 0
+  e10 = 0
+  pt = 0
+  while a < e
+    c = s[a]
+    if c == 46
+      if pt != 0
+        die(106)
+      end
+      pt = 1
+    else
+      d = c - 48
+      if d u> 9
+        break
+      end
+      if nd u>= 800
+        die(106)
+      end
+      n = fb_mul(n, 10, d)
+      nd += 1
+      e10 -= pt
+    end
+    a += 1
+  end
+  hasx = 0
+  if a < e
+    if (s[a] | 32) != 101
+      die(106)
+    end
+    a += 1
+    xs = 0
+    if a < e
+      if s[a] == 45
+        xs = 1
+        a += 1
+      else
+        if s[a] == 43
+          a += 1
+        end
+      end
+    end
+    if a u>= e
+      die(106)
+    end
+    x = 0
+    while a < e
+      d = s[a] - 48
+      if d u> 9
+        die(106)
+      end
+      if x < 100000
+        x = x * 10 + d
+      end
+      a += 1
+    end
+    hasx = 1
+    if xs != 0
+      x = 0 - x
+    end
+    e10 += x
+  end
+  if is32 == 0
+    if pt + hasx == 0
+      die(106)
+    end
+  end
+  r = 0
+  if n != 0
+    if e10 > 400
+      r = 0x7ff0000000000000
+    else
+      if e10 + nd > -400
+        r = fl_round(n, e10)
+      end
+    end
+  end
+  r = r | (neg << 63)
+  if is32 != 0
+    r = fl_to32(r)
+  end
+  ret r
+endfn
+
+; FBN (n cells, not zero) times 10^e10 as the bits of the nearest f64
+fn fl_round n e10 -> i64 !os
+  b = static FBN
+  ; the value is FBN * 2^-k, and st says something was lost below it
+  k = 0
+  st = 0
+  i = 0
+  if e10 > 0
+    while i < e10
+      n = fb_mul(n, 10, 0)
+      i += 1
+    end
+  else
+    m = 0 - e10
+    k = 64 + 4 * m
+    n = fb_shl(n, k)
+    while i < m
+      if fb_div(n, 10) != 0
+        st = 1
+      end
+      i += 1
+    end
+  end
+  while b.u64[n - 1] == 0
+    n -= 1
+  end
+  nb = (n - 1) * 32
+  x = b.u64[n - 1]
+  while x != 0
+    nb += 1
+    x = x >> 1
+  end
+  ; ex is the power of two of the top bit; 53 bits are kept, fewer below the smallest ordinary number
+  ex = nb - 1 - k
+  if ex > 1023
+    ret 0x7ff0000000000000
+  end
+  lsb = ex - 52
+  if lsb < -1074
+    lsb = -1074
+  end
+  lo = lsb + k
+  r = 0
+  j = 53
+  while j > 0
+    j -= 1
+    r = r * 2 + fb_bit(n, lo + j)
+  end
+  if fb_bit(n, lo - 1) != 0
+    i = 0
+    while i < lo - 1
+      st = st | fb_bit(n, i)
+      i += 1
+    end
+    if st != 0
+      r += 1
+    else
+      r += r & 1
+    end
+  end
+  if ex >= -1022
+    r = ((ex + 1023) << 52) + (r - (1 << 52))
+  end
+  ret r
+endfn
+
+; n bytes of w into the code, lowest first
+fn eb n w
+  i = 0
+  while i < n
+    e1(w >> (i * 8))
+    i += 1
+  end
+endfn
+
+; xmm0 is an f64: any NaN becomes the one NaN, then its bits go to rax
+fn fl_out64
+  eb(8, 0xb8480f7bc02e0f66)
+  e8(0x7ff8000000000000)
+  eb(5, 0xc06e0f4866)
+  eb(5, 0xc07e0f4866)
+endfn
+
+; the same for an f32 in xmm0; the top half of rax is cleared
+fn fl_out32
+  eb(8, 0x0000b8097bc02e0f)
+  eb(6, 0xc06e0f667fc0)
+  eb(4, 0xc07e0f66)
+endfn
+
+; a float operation on rax and rcx, result in rax; 0 when v is none
+fn fbinop v -> i64
+  op = 0
+  if v == K_FADD
+    op = 88
+  end
+  if v == K_FSUB
+    op = 92
+  end
+  if v == K_FMUL
+    op = 89
+  end
+  if v == K_FDIV
+    op = 94
+  end
+  if op != 0
+    eb(5, 0xc06e0f4866)
+    eb(5, 0xc96e0f4866)
+    e3(242, 15, op)
+    e1(193)
+    fl_out64()
+    ret 1
+  end
+  if v == K_F32ADD
+    op = 88
+  end
+  if v == K_F32SUB
+    op = 92
+  end
+  if v == K_F32MUL
+    op = 89
+  end
+  if v == K_F32DIV
+    op = 94
+  end
+  if op != 0
+    eb(4, 0xc06e0f66)
+    eb(4, 0xc96e0f66)
+    e3(243, 15, op)
+    e1(193)
+    fl_out32()
+    ret 1
+  end
+  if v == K_FEQ
+    ; equal and not unordered
+    eb(5, 0xc06e0f4866)
+    eb(5, 0xc96e0f4866)
+    eb(4, 0xc12e0f66)
+    eb(8, 0xc0940f00000000b8)
+    eb(8, 0xc19b0f00000000b9)
+    eb(2, 0xc821)
+    ret 1
+  end
+  if v == K_FLT
+    op = 151
+  end
+  if v == K_FLE
+    op = 147
+  end
+  if op != 0
+    ; b above a, or above or equal: false when either is a NaN
+    eb(5, 0xc06e0f4866)
+    eb(5, 0xc96e0f4866)
+    eb(4, 0xc82e0f66)
+    eb(5, 0xb8)
+    e3(15, op, 192)
+    ret 1
+  end
+  ret 0
+endfn
+
+; a float operation on rax, result in rax; 0 when v is none
+fn funop v -> i64
+  if v == K_ITOF
+    eb(5, 0xc02a0f48f2)
+    eb(5, 0xc07e0f4866)
+    ret 1
+  end
+  if v == K_FTOI
+    ; a NaN traps, and so does a number too large: the processor answers the lowest i64 for both
+    eb(5, 0xc06e0f4866)
+    eb(4, 0xc02e0f66)
+    skipud(139)
+    eb(5, 0xc02c0f48f2)
+    eb(2, 0xb948)
+    e8(1 << 63)
+    e3(72, 57, 200)
+    skipud(133)
+    ret 1
+  end
+  if v == K_FSQRT
+    eb(5, 0xc06e0f4866)
+    eb(4, 0xc0510ff2)
+    fl_out64()
+    ret 1
+  end
+  if v == K_F32SQRT
+    eb(4, 0xc06e0f66)
+    eb(4, 0xc0510ff3)
+    fl_out32()
+    ret 1
+  end
+  if v == K_FTOF32
+    eb(5, 0xc06e0f4866)
+    eb(4, 0xc05a0ff2)
+    fl_out32()
+    ret 1
+  end
+  if v == K_F32TOF
+    eb(4, 0xc06e0f66)
+    eb(4, 0xc05a0ff3)
+    fl_out64()
+    ret 1
+  end
+  ret 0
+endfn
+
+; vec-begin: written by tools/gen_pcrt.py from compiler/pcore.py and compiler/rt/x86_64.asm, do not edit
+; what the word v is as a vector operation: 0 none, else 1 + its number | bufs << 8 | takes a value << 16 | gives one << 17
+fn vec_of v:i64 -> i64
+  r = 0
+  if eq v 0x3864646176
+    ; vadd8
+    r = 769
+  end
+  if eq v 0x363164646176
+    ; vadd16
+    r = 770
+  end
+  if eq v 0x323364646176
+    ; vadd32
+    r = 771
+  end
+  if eq v 0x343664646176
+    ; vadd64
+    r = 772
+  end
+  if eq v 0x3862757376
+    ; vsub8
+    r = 773
+  end
+  if eq v 0x363162757376
+    ; vsub16
+    r = 774
+  end
+  if eq v 0x323362757376
+    ; vsub32
+    r = 775
+  end
+  if eq v 0x343662757376
+    ; vsub64
+    r = 776
+  end
+  if eq v 0x646e6176
+    ; vand
+    r = 777
+  end
+  if eq v 0x726f76
+    ; vor
+    r = 778
+  end
+  if eq v 0x726f7876
+    ; vxor
+    r = 779
+  end
+  if eq v 0x38756e696d76
+    ; vminu8
+    r = 780
+  end
+  if eq v 0x387578616d76
+    ; vmaxu8
+    r = 781
+  end
+  if eq v 0x79706f6376
+    ; vcopy
+    r = 526
+  end
+  if eq v 0x386c6c696676
+    ; vfill8
+    r = 65807
+  end
+  if eq v 0x386d757376
+    ; vsum8
+    r = 131344
+  end
+  if eq v 0x716576
+    ; veq
+    r = 131601
+  end
+  if eq v 0x38646e696676
+    ; vfind8
+    r = 196882
+  end
+  if eq v 0x64646132336676
+    ; vf32add
+    r = 787
+  end
+  if eq v 0x62757332336676
+    ; vf32sub
+    r = 788
+  end
+  if eq v 0x6c756d32336676
+    ; vf32mul
+    r = 789
+  end
+  if eq v 0x76696432336676
+    ; vf32div
+    r = 790
+  end
+  if eq v 0x6c61637332336676
+    ; vf32scal
+    r = 66071
+  end
+  if eq v 0x7970786132336676
+    ; vf32axpy
+    r = 66072
+  end
+  if eq v 0x746f6432336676
+    ; vf32dot
+    r = 793
+  end
+  if eq v 0x6d757332336676
+    ; vf32sum
+    r = 538
+  end
+  ret r
+endfn
+
+; the helpers: a table of 26 offsets, then the code (4760 bytes)
+fn vec_blob
+  call e8 0x10e0000006e
+  call e8 0x283000001ca
+  call e8 0x3ea0000033c
+  call e8 0x55f000004a6
+  call e8 0x6c600000618
+  call e8 0x82200000774
+  call e8 0x986000008d4
+  call e8 0xa3d000009f6
+  call e8 0xae300000a8e
+  call e8 0xc4c00000b4d
+  call e8 0xe4a00000d4b
+  call e8 0x101b00000f49
+  call e8 0x11e800001105
+  call e8 0x3948c300000001b8
+  call e8 0xf075f13949f575f1
+  call e8 0x148d4c1474fa3948
+  call e8 0x8d4c0b73d2394c37
+  call e8 0xeb0273d7394c3214
+  call e8 0x8d4c1474f83949d7
+  call e8 0x4d0b73d0394d3714
+  call e8 0x273d7394c30148d
+  call e8 0x10fe8348c031beeb
+  call e8 0xf032546f0ff33d72
+  call e8 0x66f0305c6f0f41f3
+  call e8 0x4cf0568d4cd3fc0f
+  call e8 0x46f0ff31a77d039
+  call e8 0x66000c6f0f41f302
+  call e8 0x7047f0ff3c1fc0f
+  call e8 0xff3e1eb10c08348
+  call e8 0x48c3c031f037547f
+  call e8 0x14b60f441773f039
+  call e8 0x14d001cb60f4502
+  call e8 0xc0834807148844da
+  call e8 0x3948c3c031e4eb01
+  call e8 0x49ffffff51850ff1
+  call e8 0xffffff48850ff139
+  call e8 0xf00000001c6f748
+  call e8 0xfa3948ffffff3b85
+  call e8 0x394c37148d4c1774
+  call e8 0x4c32148d4c0e73d2
+  call e8 0xffff1fe90573d739
+  call e8 0x8d4c1774f83949ff
+  call e8 0x4d0e73d0394d3714
+  call e8 0x573d7394c30148d
+  call e8 0x48c031ffffff03e9
+  call e8 0x6f0ff33d7210fe83
+  call e8 0x5c6f0f41f3f03254
+  call e8 0x8d4cd3fd0f66f030
+  call e8 0xf31a77d0394cf056
+  call e8 0x6f0f41f302046f0f
+  call e8 0xff3c1fd0f66000c
+  call e8 0xeb10c0834807047f
+  call e8 0x31f037547f0ff3e1
+  call e8 0x441873f03948c3c0
+  call e8 0x1cb70f450214b70f
+  call e8 0x14894466da014d00
+  call e8 0x31e3eb02c0834807
+  call e8 0x95850ff13948c3c0
+  call e8 0x850ff13949fffffe
+  call e8 0x3c6f748fffffe8c
+  call e8 0xfffe7f850f000000
+  call e8 0x8d4c1774fa3948ff
+  call e8 0x4c0e73d2394c3714
+  call e8 0x573d7394c32148d
+  call e8 0xf83949fffffe63e9
+  call e8 0x394d37148d4c1774
+  call e8 0x4c30148d4d0e73d0
+  call e8 0xfffe47e90573d739
+  call e8 0x7210fe8348c031ff
+  call e8 0xf3f032546f0ff33d
+  call e8 0xf66f0305c6f0f41
+  call e8 0x394cf0568d4cd3fe
+  call e8 0x2046f0ff31a77d0
+  call e8 0xf66000c6f0f41f3
+  call e8 0x4807047f0ff3c1fe
+  call e8 0x7f0ff3e1eb10c083
+  call e8 0x3948c3c031f03754
+  call e8 0x4502148b441573f0
+  call e8 0x8944da014d001c8b
+  call e8 0xe6eb04c083480714
+  call e8 0x850ff13948c3c031
+  call e8 0xff13949fffffddc
+  call e8 0xc6f748fffffdd385
+  call e8 0xfdc6850f00000007
+  call e8 0x4c1774fa3948ffff
+  call e8 0xe73d2394c37148d
+  call e8 0x73d7394c32148d4c
+  call e8 0x3949fffffdaae905
+  call e8 0x4d37148d4c1774f8
+  call e8 0x30148d4d0e73d039
+  call e8 0xfd8ee90573d7394c
+  call e8 0x10fe8348c031ffff
+  call e8 0xf032546f0ff33d72
+  call e8 0x66f0305c6f0f41f3
+  call e8 0x4cf0568d4cd3d40f
+  call e8 0x46f0ff31a77d039
+  call e8 0x66000c6f0f41f302
+  call e8 0x7047f0ff3c1d40f
+  call e8 0xff3e1eb10c08348
+  call e8 0x48c3c031f037547f
+  call e8 0x2148b4c1573f039
+  call e8 0x4cda014d001c8b4d
+  call e8 0xeb08c08348071489
+  call e8 0xff13948c3c031e6
+  call e8 0xf13949fffffd2385
+  call e8 0x3948fffffd1a850f
+  call e8 0x4c37148d4c1774fa
+  call e8 0x32148d4c0e73d239
+  call e8 0xfcfee90573d7394c
+  call e8 0x4c1774f83949ffff
+  call e8 0xe73d0394d37148d
+  call e8 0x73d7394c30148d4d
+  call e8 0xc031fffffce2e905
+  call e8 0xff33d7210fe8348
+  call e8 0x6f0f41f3f032546f
+  call e8 0x4cd3f80f66f0305c
+  call e8 0x1a77d0394cf0568d
+  call e8 0xf41f302046f0ff3
+  call e8 0xf3c1f80f66000c6f
+  call e8 0x10c0834807047f0f
+  call e8 0xf037547f0ff3e1eb
+  call e8 0x1773f03948c3c031
+  call e8 0xb60f450214b60f44
+  call e8 0x148844da294d001c
+  call e8 0x31e4eb01c0834807
+  call e8 0x75850ff13948c3c0
+  call e8 0x850ff13949fffffc
+  call e8 0x1c6f748fffffc6c
+  call e8 0xfffc5f850f000000
+  call e8 0x8d4c1774fa3948ff
+  call e8 0x4c0e73d2394c3714
+  call e8 0x573d7394c32148d
+  call e8 0xf83949fffffc43e9
+  call e8 0x394d37148d4c1774
+  call e8 0x4c30148d4d0e73d0
+  call e8 0xfffc27e90573d739
+  call e8 0x7210fe8348c031ff
+  call e8 0xf3f032546f0ff33d
+  call e8 0xf66f0305c6f0f41
+  call e8 0x394cf0568d4cd3f9
+  call e8 0x2046f0ff31a77d0
+  call e8 0xf66000c6f0f41f3
+  call e8 0x4807047f0ff3c1f9
+  call e8 0x7f0ff3e1eb10c083
+  call e8 0x3948c3c031f03754
+  call e8 0x214b70f441873f0
+  call e8 0xda294d001cb70f45
+  call e8 0xc083480714894466
+  call e8 0x3948c3c031e3eb02
+  call e8 0x49fffffbb9850ff1
+  call e8 0xfffffbb0850ff139
+  call e8 0xf00000003c6f748
+  call e8 0xfa3948fffffba385
+  call e8 0x394c37148d4c1774
+  call e8 0x4c32148d4c0e73d2
+  call e8 0xfffb87e90573d739
+  call e8 0x8d4c1774f83949ff
+  call e8 0x4d0e73d0394d3714
+  call e8 0x573d7394c30148d
+  call e8 0x48c031fffffb6be9
+  call e8 0x6f0ff33d7210fe83
+  call e8 0x5c6f0f41f3f03254
+  call e8 0x8d4cd3fa0f66f030
+  call e8 0xf31a77d0394cf056
+  call e8 0x6f0f41f302046f0f
+  call e8 0xff3c1fa0f66000c
+  call e8 0xeb10c0834807047f
+  call e8 0x31f037547f0ff3e1
+  call e8 0x441573f03948c3c0
+  call e8 0x4d001c8b4502148b
+  call e8 0x834807148944da29
+  call e8 0x48c3c031e6eb04c0
+  call e8 0xfffffb00850ff139
+  call e8 0xfffaf7850ff13949
+  call e8 0x7c6f748ff
+  call e8 0x3948fffffaea850f
+  call e8 0x4c37148d4c1774fa
+  call e8 0x32148d4c0e73d239
+  call e8 0xfacee90573d7394c
+  call e8 0x4c1774f83949ffff
+  call e8 0xe73d0394d37148d
+  call e8 0x73d7394c30148d4d
+  call e8 0xc031fffffab2e905
+  call e8 0xff33d7210fe8348
+  call e8 0x6f0f41f3f032546f
+  call e8 0x4cd3fb0f66f0305c
+  call e8 0x1a77d0394cf0568d
+  call e8 0xf41f302046f0ff3
+  call e8 0xf3c1fb0f66000c6f
+  call e8 0x10c0834807047f0f
+  call e8 0xf037547f0ff3e1eb
+  call e8 0x1573f03948c3c031
+  call e8 0x1c8b4d02148b4c
+  call e8 0x480714894cda294d
+  call e8 0xc3c031e6eb08c083
+  call e8 0xfffa47850ff13948
+  call e8 0xfa3e850ff13949ff
+  call e8 0x4c1774fa3948ffff
+  call e8 0xe73d2394c37148d
+  call e8 0x73d7394c32148d4c
+  call e8 0x3949fffffa22e905
+  call e8 0x4d37148d4c1774f8
+  call e8 0x30148d4d0e73d039
+  call e8 0xfa06e90573d7394c
+  call e8 0x10fe8348c031ffff
+  call e8 0xf032546f0ff33d72
+  call e8 0x66f0305c6f0f41f3
+  call e8 0x4cf0568d4cd3db0f
+  call e8 0x46f0ff31a77d039
+  call e8 0x66000c6f0f41f302
+  call e8 0x7047f0ff3c1db0f
+  call e8 0xff3e1eb10c08348
+  call e8 0x48c3c031f037547f
+  call e8 0x14b60f441773f039
+  call e8 0x214d001cb60f4502
+  call e8 0xc0834807148844da
+  call e8 0x3948c3c031e4eb01
+  call e8 0x49fffff999850ff1
+  call e8 0xfffff990850ff139
+  call e8 0x148d4c1774fa3948
+  call e8 0x8d4c0e73d2394c37
+  call e8 0xe90573d7394c3214
+  call e8 0x74f83949fffff974
+  call e8 0xd0394d37148d4c17
+  call e8 0x394c30148d4d0e73
+  call e8 0xfffff958e90573d7
+  call e8 0x3d7210fe8348c031
+  call e8 0x41f3f032546f0ff3
+  call e8 0xeb0f66f0305c6f0f
+  call e8 0xd0394cf0568d4cd3
+  call e8 0xf302046f0ff31a77
+  call e8 0xeb0f66000c6f0f41
+  call e8 0x834807047f0ff3c1
+  call e8 0x547f0ff3e1eb10c0
+  call e8 0xf03948c3c031f037
+  call e8 0x450214b60f441773
+  call e8 0x44da094d001cb60f
+  call e8 0xeb01c08348071488
+  call e8 0xff13948c3c031e4
+  call e8 0xf13949fffff8eb85
+  call e8 0x3948fffff8e2850f
+  call e8 0x4c37148d4c1774fa
+  call e8 0x32148d4c0e73d239
+  call e8 0xf8c6e90573d7394c
+  call e8 0x4c1774f83949ffff
+  call e8 0xe73d0394d37148d
+  call e8 0x73d7394c30148d4d
+  call e8 0xc031fffff8aae905
+  call e8 0xff33d7210fe8348
+  call e8 0x6f0f41f3f032546f
+  call e8 0x4cd3ef0f66f0305c
+  call e8 0x1a77d0394cf0568d
+  call e8 0xf41f302046f0ff3
+  call e8 0xf3c1ef0f66000c6f
+  call e8 0x10c0834807047f0f
+  call e8 0xf037547f0ff3e1eb
+  call e8 0x1773f03948c3c031
+  call e8 0xb60f450214b60f44
+  call e8 0x148844da314d001c
+  call e8 0x31e4eb01c0834807
+  call e8 0x3d850ff13948c3c0
+  call e8 0x850ff13949fffff8
+  call e8 0x74fa3948fffff834
+  call e8 0xd2394c37148d4c17
+  call e8 0x394c32148d4c0e73
+  call e8 0xfffff818e90573d7
+  call e8 0x148d4c1774f83949
+  call e8 0x8d4d0e73d0394d37
+  call e8 0xe90573d7394c3014
+  call e8 0x8348c031fffff7fc
+  call e8 0x546f0ff33d7210fe
+  call e8 0x305c6f0f41f3f032
+  call e8 0x568d4cd3da0f66f0
+  call e8 0xff31a77d0394cf0
+  call e8 0xc6f0f41f302046f
+  call e8 0x7f0ff3c1da0f6600
+  call e8 0xe1eb10c083480704
+  call e8 0xc031f037547f0ff3
+  call e8 0xf441b73f03948c3
+  call e8 0x1cb60f450214b6
+  call e8 0x44d3470f4dda394d
+  call e8 0xeb01c08348071488
+  call e8 0xff13948c3c031e0
+  call e8 0xf13949fffff78b85
+  call e8 0x3948fffff782850f
+  call e8 0x4c37148d4c1774fa
+  call e8 0x32148d4c0e73d239
+  call e8 0xf766e90573d7394c
+  call e8 0x4c1774f83949ffff
+  call e8 0xe73d0394d37148d
+  call e8 0x73d7394c30148d4d
+  call e8 0xc031fffff74ae905
+  call e8 0xff33d7210fe8348
+  call e8 0x6f0f41f3f032546f
+  call e8 0x4cd3de0f66f0305c
+  call e8 0x1a77d0394cf0568d
+  call e8 0xf41f302046f0ff3
+  call e8 0xf3c1de0f66000c6f
+  call e8 0x10c0834807047f0f
+  call e8 0xf037547f0ff3e1eb
+  call e8 0x1b73f03948c3c031
+  call e8 0xb60f450214b60f44
+  call e8 0x420f4dda394d001c
+  call e8 0xc0834807148844d3
+  call e8 0x3948c3c031e0eb01
+  call e8 0x48fffff6d9850ff1
+  call e8 0x37148d4c1774fa39
+  call e8 0x148d4c0e73d2394c
+  call e8 0xbde90573d7394c32
+  call e8 0xfa3948c031fffff6
+  call e8 0x287210fe83484174
+  call e8 0x8d4cf032546f0ff3
+  call e8 0xf31077d0394cf056
+  call e8 0x47f0ff302046f0f
+  call e8 0xf3ebeb10c0834807
+  call e8 0xc3c031f037547f0f
+  call e8 0xb60f440e73f03948
+  call e8 0xff48071488440214
+  call e8 0xb60fc3c031edebc0
+  call e8 0x6601010101d269d2
+  call e8 0xc0700f66c26e0f
+  call e8 0x1d7210fe8348c031
+  call e8 0x77d0394cf0568d4c
+  call e8 0x834807047f0ff30b
+  call e8 0x447f0ff3f0eb10c0
+  call e8 0xf03948c3c031f037
+  call e8 0xc0ff480714880873
+  call e8 0xef0f66c3c031f3eb
+  call e8 0x4cc931d2ef0f66c9
+  call e8 0x7210fe8348f0568d
+  call e8 0xff31377d1394c18
+  call e8 0x66c2f60f660f046f
+  call e8 0xeb10c18348c8d40f
+  call e8 0x730f66c16f0f66e8
+  call e8 0x4866c8d40f6608d8
+  call e8 0xd73f13948c87e0f
+  call e8 0xd8014c0f1cb60f44
+  call e8 0xc031c3eeebc1ff48
+  call e8 0x4cc9314d75ce3948
+  call e8 0x7210fe8348f0568d
+  call e8 0xff32277d1394c27
+  call e8 0xa0c6f0ff30f046f
+  call e8 0xd70f4466c1740f66
+  call e8 0xfffffb8141d8
+  call e8 0xd9eb10c183482075
+  call e8 0xb60f441073f13948
+  call e8 0xa750a1c3a440f1c
+  call e8 0x1b8ebebc1ff48
+  call e8 0x6944d2b60fc30000
+  call e8 0xf416601010101da
+  call e8 0x3100c9700f66cb6e
+  call e8 0xfe8348f0568d4cc0
+  call e8 0x2177d0394c267210
+  call e8 0x740f6607046f0ff3
+  call e8 0x8545d8d70f4466c1
+  call e8 0xeb10c083480675db
+  call e8 0xd8014cdbbc0f45e2
+  call e8 0x14380b73f03948c3
+  call e8 0xf1ebc0ff48057407
+  call e8 0xc00000c3f08948c3
+  call e8 0xc000007fc000007f
+  call e8 0xf139487fc000007f
+  call e8 0x3949fffff512850f
+  call e8 0x48fffff509850ff1
+  call e8 0x850f00000003c6f7
+  call e8 0x74fa3948fffff4fc
+  call e8 0xd2394c37148d4c17
+  call e8 0x394c32148d4c0e73
+  call e8 0xfffff4e0e90573d7
+  call e8 0x148d4c1774f83949
+  call e8 0x8d4d0e73d0394d37
+  call e8 0xe90573d7394c3014
+  call e8 0x923d100ffffff4c4
+  call e8 0xfe8348c031ffffff
+  call e8 0xf03254100f617210
+  call e8 0x580ff0305c100f41
+  call e8 0x3edc20fea280fd3
+  call e8 0x540ff2550ff5280f
+  call e8 0x4cd6280ff5560fef
+  call e8 0x2c77d0394cf0568d
+  call e8 0xc100f410204100f
+  call e8 0xfe8280fc1580f00
+  call e8 0x550ff5280f03edc2
+  call e8 0xff5560fef540ff0
+  call e8 0x83480704110fc628
+  call e8 0x3754110fcfeb10c0
+  call e8 0x73f03948c3c031f0
+  call e8 0x41f30204100ff330
+  call e8 0xc1580ff3000c100f
+  call e8 0xf03edc20fe8280f
+  call e8 0xef540ff0550ff528
+  call e8 0xff3c6280ff5560f
+  call e8 0xeb04c08348070411
+  call e8 0xff13948c3c031cb
+  call e8 0xf13949fffff41385
+  call e8 0xf748fffff40a850f
+  call e8 0xfd850f00000003c6
+  call e8 0x1774fa3948fffff3
+  call e8 0x73d2394c37148d4c
+  call e8 0xd7394c32148d4c0e
+  call e8 0x49fffff3e1e90573
+  call e8 0x37148d4c1774f839
+  call e8 0x148d4d0e73d0394d
+  call e8 0xc5e90573d7394c30
+  call e8 0xfe933d100ffffff3
+  call e8 0x10fe8348c031ffff
+  call e8 0x41f03254100f6172
+  call e8 0xd35c0ff0305c100f
+  call e8 0xf03edc20fea280f
+  call e8 0xef540ff2550ff528
+  call e8 0x8d4cd6280ff5560f
+  call e8 0xf2c77d0394cf056
+  call e8 0xc100f41020410
+  call e8 0xc20fe8280fc15c0f
+  call e8 0xf0550ff5280f03ed
+  call e8 0x280ff5560fef540f
+  call e8 0xc083480704110fc6
+  call e8 0xf03754110fcfeb10
+  call e8 0x3073f03948c3c031
+  call e8 0xf41f30204100ff3
+  call e8 0xfc15c0ff3000c10
+  call e8 0x280f03edc20fe828
+  call e8 0xfef540ff0550ff5
+  call e8 0x110ff3c6280ff556
+  call e8 0xcbeb04c083480704
+  call e8 0x850ff13948c3c031
+  call e8 0xff13949fffff314
+  call e8 0xc6f748fffff30b85
+  call e8 0xf2fe850f00000003
+  call e8 0x4c1774fa3948ffff
+  call e8 0xe73d2394c37148d
+  call e8 0x73d7394c32148d4c
+  call e8 0x3949fffff2e2e905
+  call e8 0x4d37148d4c1774f8
+  call e8 0x30148d4d0e73d039
+  call e8 0xf2c6e90573d7394c
+  call e8 0xfffd943d100fffff
+  call e8 0x7210fe8348c031ff
+  call e8 0xf41f03254100f61
+  call e8 0xfd3590ff0305c10
+  call e8 0x280f03edc20fea28
+  call e8 0xfef540ff2550ff5
+  call e8 0x568d4cd6280ff556
+  call e8 0x100f2c77d0394cf0
+  call e8 0xf000c100f410204
+  call e8 0xedc20fe8280fc159
+  call e8 0xff0550ff5280f03
+  call e8 0xc6280ff5560fef54
+  call e8 0x10c083480704110f
+  call e8 0x31f03754110fcfeb
+  call e8 0xf33073f03948c3c0
+  call e8 0x100f41f30204100f
+  call e8 0x280fc1590ff3000c
+  call e8 0xf5280f03edc20fe8
+  call e8 0x560fef540ff0550f
+  call e8 0x4110ff3c6280ff5
+  call e8 0x31cbeb04c0834807
+  call e8 0x15850ff13948c3c0
+  call e8 0x850ff13949fffff2
+  call e8 0x3c6f748fffff20c
+  call e8 0xfff1ff850f000000
+  call e8 0x8d4c1774fa3948ff
+  call e8 0x4c0e73d2394c3714
+  call e8 0x573d7394c32148d
+  call e8 0xf83949fffff1e3e9
+  call e8 0x394d37148d4c1774
+  call e8 0x4c30148d4d0e73d0
+  call e8 0xfff1c7e90573d739
+  call e8 0xfffffc953d100fff
+  call e8 0x617210fe8348c031
+  call e8 0x100f41f03254100f
+  call e8 0x280fd35e0ff0305c
+  call e8 0xf5280f03edc20fea
+  call e8 0x560fef540ff2550f
+  call e8 0xf0568d4cd6280ff5
+  call e8 0x4100f2c77d0394c
+  call e8 0x5e0f000c100f4102
+  call e8 0x3edc20fe8280fc1
+  call e8 0x540ff0550ff5280f
+  call e8 0xfc6280ff5560fef
+  call e8 0xeb10c08348070411
+  call e8 0xc031f03754110fcf
+  call e8 0xff33073f03948c3
+  call e8 0xc100f41f3020410
+  call e8 0xe8280fc15e0ff300
+  call e8 0xff5280f03edc20f
+  call e8 0xf5560fef540ff055
+  call e8 0x704110ff3c6280f
+  call e8 0xc031cbeb04c08348
+  call e8 0xf116850ff13948c3
+  call e8 0x3c6f748ffff
+  call e8 0x48fffff109850f00
+  call e8 0x37148d4c1774fa39
+  call e8 0x148d4c0e73d2394c
+  call e8 0xede90573d7394c32
+  call e8 0xfbbb3d100ffffff0
+  call e8 0xfe06e0f4166ffff
+  call e8 0xfe8348c03100e4c6
+  call e8 0xf03254100f567210
+  call e8 0xc20fea280fd4590f
+  call e8 0xf2550ff5280f03ed
+  call e8 0x280ff5560fef540f
+  call e8 0xd0394cf0568d4cd6
+  call e8 0x590f0204100f2777
+  call e8 0x3edc20fe8280fc4
+  call e8 0x540ff0550ff5280f
+  call e8 0xfc6280ff5560fef
+  call e8 0xeb10c08348070411
+  call e8 0xc031f03754110fd4
+  call e8 0xff32a73f03948c3
+  call e8 0xfc4590ff3020410
+  call e8 0x280f03edc20fe828
+  call e8 0xfef540ff0550ff5
+  call e8 0x110ff3c6280ff556
+  call e8 0xd1eb04c083480704
+  call e8 0x850ff13948c3c031
+  call e8 0x3c6f748fffff044
+  call e8 0xfff037850f000000
+  call e8 0x8d4c1774fa3948ff
+  call e8 0x4c0e73d2394c3714
+  call e8 0x573d7394c32148d
+  call e8 0x3d100ffffff01be9
+  call e8 0x6e0f4166fffffae9
+  call e8 0x48c03100e4c60fe0
+  call e8 0x54100f657210fe83
+  call e8 0x5c100fd4590ff032
+  call e8 0xea280fd3580ff037
+  call e8 0xff5280f03edc20f
+  call e8 0xf5560fef540ff255
+  call e8 0x4cf0568d4cd6280f
+  call e8 0x204100f2e77d039
+  call e8 0xf070c100fc4590f
+  call e8 0xedc20fe8280fc158
+  call e8 0xff0550ff5280f03
+  call e8 0xc6280ff5560fef54
+  call e8 0x10c083480704110f
+  call e8 0x31f03754110fcdeb
+  call e8 0xf33373f03948c3c0
+  call e8 0xc4590ff30204100f
+  call e8 0x580ff3070c100ff3
+  call e8 0x3edc20fe8280fc1
+  call e8 0x540ff0550ff5280f
+  call e8 0xf3c6280ff5560fef
+  call e8 0x4c083480704110f
+  call e8 0xfe8348c3c031c8eb
+  call e8 0x49ffffef59850f04
+  call e8 0xffffef50850fc939
+  call e8 0xf00000003c1f748
+  call e8 0xe4570fffffef4385
+  call e8 0x508d4cc031ed570f
+  call e8 0x100f2677ca394920
+  call e8 0x41100254100f0204
+  call e8 0x5c100f41000c100f
+  call e8 0xd3590fc1590f1000
+  call e8 0x8348ea580fe0580f
+  call e8 0x73c83948d1eb20c0
+  call e8 0xc0570f40ec83485e
+  call e8 0x2444110f2404110f
+  call e8 0x110f202444110f10
+  call e8 0x8b44d23145302444
+  call e8 0x8b45141c8946021c
+  call e8 0x4820145c8946001c
+  call e8 0x4804c2834904c083
+  call e8 0x2404100fe272c839
+  call e8 0x4c100f102454100f
+  call e8 0xf30245c100f2024
+  call e8 0xe0580fd3590fc159
+  call e8 0xf40c48348ea580f
+  call e8 0xe0580fc4120fe558
+  call e8 0xf301c0c60fc4280f
+  call e8 0x97be42e0fe0580f
+  call e8 0x6e0f667fc00000b8
+  call e8 0xc3c03127110ff3e0
+  call e8 0xee76850f04fe8348
+  call e8 0x3c1f748ffff
+  call e8 0xfffffee69850f00
+  call e8 0x4cc031ed570fe457
+  call e8 0x1577ca394920508d
+  call e8 0x254100f0204100f
+  call e8 0x48ea580fe0580f10
+  call e8 0xc83948e2eb20c083
+  call e8 0x570f40ec83484573
+  call e8 0x44110f2404110fc0
+  call e8 0xf202444110f1024
+  call e8 0x44d2314530244411
+  call e8 0x48141c8946021c8b
+  call e8 0x4804c2834904c083
+  call e8 0x2404100feb72c839
+  call e8 0xe0580f102454100f
+  call e8 0xf40c48348ea580f
+  call e8 0xe0580fc4120fe558
+  call e8 0xf301c0c60fc4280f
+  call e8 0x97be42e0fe0580f
+  call e8 0x6e0f667fc00000b8
+  call e8 0xc3c03127110ff3e0
+endfn
+; vec-end
+
+; ---------------------------------------------------------------- bulk vector operations
+; vadd8 D A B, x = vsum8 A, vf32dot R A B and the rest: one check, then a loop over whole buffers with SSE2. The loops are the
+; reference's own helpers (compiler/rt/x86_64.asm). They are put behind the code once, and only when a program uses one, so a program
+; without them compiles to the bytes it always did. A use is a call: the buffers go in as an address and a length each.
+
+; the operation code (from vec_of) with its operands from token i on; i is 3 behind "x =" and 1 in a statement of its own
+fn vec_stmt code i !os
+  l = static VFX
+  nt = vget(VNTOK)
+  nb = (code >> 8) & 255
+  hasx = (code >> 16) & 1
+  want = 0
+  if i == 3
+    want = 1
+  end
+  if (code >> 17) != want
+    die(107)
+  end
+  if nt != i + nb + hasx
+    die(107)
+  end
+  loadargs(i, nt, 0, (1 << nb) - 1)
+  n = vget(VNVFX)
+  if n u>= 8192
+    die(14)
+  end
+  e1(232)
+  l.u64[n] = here() | (((code & 255) - 1) << 32)
+  vset(VNVFX, n + 1)
+  e4(0)
+  if want == 0
+    ; a helper that gives no value says 1 when it refuses: lengths that differ, or buffers that half overlap
+    e1(133)
+    e1(192)
+    skipud(132)
+  end
+endfn
+
+; the helpers go behind the code, and every call is pointed at its one
+fn vec_fix
+  l = static VFX
+  o = static OUT
+  w = slice o 0 4
+  n = vget(VNVFX)
+  if n == 0
+    ret
+  end
+  base = here()
+  vec_blob()
+  i = 0
+  while i < n
+    x = l.u64[i]
+    p = base + (x >> 32) * 4
+    w = slice o p 4
+    off = ld32 w 0
+    patch(x & 0xffffffff, base + off)
+    i += 1
+  end
+endfn
+
+; ---------------------------------------------------------------- pass 2, the rest: operations and statements
 fn divop v:i64 -> i64
   r = 1
   sg = 0
@@ -4868,7 +9329,14 @@ endfn
 fn assign !os
   nt = call vget VNTOK
   v = call tv 2
-  done = 0
+  ; a vector operation that gives a value (done holds its code for a moment: one more name here is one too many for the reference)
+  done = call vec_of v
+  if ne done 0
+    call vec_stmt done 3
+    d = call target 0 0
+    call stslot 0 d
+    done = 1
+  end
   if eq v K_CALL
     call docall 3 1
     done = 1
@@ -5028,6 +9496,9 @@ fn assign !os
         call opnd 4 1
         ok = call binop v
         if eq ok 0
+          ok = call fbinop v
+        end
+        if eq ok 0
           call die 54
         end
         d = call target 0 0
@@ -5040,6 +9511,9 @@ fn assign !os
     if eq nt 4
       call opnd 3 0
       ok = call unop v
+      if eq ok 0
+        ok = call funop v
+      end
       if eq ok 0
         call die 55
       end
@@ -5152,6 +9626,7 @@ fn blockend !os
       end
     end
     nl = call bget k 1
+    call bury nl
     call vset VNLOC nl
     top = call bget k 5
     if eq top 0
@@ -5175,6 +9650,7 @@ fn blockend !os
     call patchbrk k h
   end
   nl = call bget k 1
+  call bury nl
   call vset VNLOC nl
   ns = call bget k 12
   call vset VNSLOT ns
@@ -5413,6 +9889,13 @@ fn stmt !os
     end
   end
   if eq h 0
+    vc = call vec_of v
+    if ne vc 0
+      call vec_stmt vc 1
+      h = 1
+    end
+  end
+  if eq h 0
     if eq v K_SYSCALL
       call dosys 1
       h = 1
@@ -5499,7 +9982,7 @@ fn mmio1 !os
     call die 29
   end
   k = call vget VNSTA
-  if uge k 2000
+  if uge k 8000
     call die 30
   end
   j = call findsta 1
@@ -5906,6 +10389,7 @@ fn start !os
     call e4 db
   end
   end
+  call tx_start
   call e1 232
   h = call here
   call e4 0
@@ -6083,7 +10567,9 @@ fn main -> i64 !os
   call vset VCBASE CODEVA
   call vset VDBASE DATAVA
   call readall
+  call lowerall
   call pass1
+  call tx_place
   call vset VCODE HDR
   bare = call vget VBARE
   if ne bare 0
@@ -6095,6 +10581,8 @@ fn main -> i64 !os
   end
   call start
   call pass2
+  call vec_fix
+  call tx_bytes
   call fixcalls
   call elfhdr
   call writeout

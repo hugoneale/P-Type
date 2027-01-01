@@ -2,7 +2,7 @@
 
 <p align="center">
 <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-1.1.0-0B84AE?style=flat-square&labelColor=30363D" alt="release 1.1.0"></a>
-<a href="tests/run_all.sh"><img src="https://img.shields.io/badge/test_suites-25-147A4B?style=flat-square&labelColor=30363D" alt="25 test suites"></a>
+<a href="tests/run_all.sh"><img src="https://img.shields.io/badge/test_suites-30-147A4B?style=flat-square&labelColor=30363D" alt="30 test suites"></a>
 <img src="https://img.shields.io/badge/targets-x86--64_%C2%B7_AArch64_%C2%B7_RISC--V_%C2%B7_bare_metal-4A5568?style=flat-square&labelColor=30363D" alt="targets: x86-64, AArch64, RISC-V and bare metal">
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-4A5568?style=flat-square&labelColor=30363D" alt="MIT licence"></a>
 </p>
@@ -31,7 +31,7 @@ endfn
 
 ## How it compares
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/charts/overview-dark.png"><img src="docs/look/charts/overview-light.png" alt="P-Type beside C, C++, Rust, Go, Java, C#, JavaScript and Python: tokens, run time, memory, start-up, program size and compiler output" width="100%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/charts/overview-dark.png"><img src="docs/look/charts/overview-light.png" alt="P-Type beside C, C++, Rust, Go, Java, C#, JavaScript, Python and Rattle: tokens, run time, memory, start-up, program size and compiler output" width="100%"></picture>
 
 | | P-Type | in context |
 |---|---|---|
@@ -44,6 +44,9 @@ endfn
 
 **P-Type does not beat C on speed.** It comes closest on hashing (1.05×) and is furthest behind on deep recursion (2.01×). Every chart, the
 method and the raw numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+[Rattle](https://github.com/anthropics/rattle), Anthropic's new language for proved programs, is in the charts too. Its source could be
+counted but not timed: [what was measured and what was not](docs/BENCHMARKS.md#rattle).
 
 ## Install
 
@@ -156,7 +159,7 @@ a model in aP link together with no glue. Pick one to see what it does.
 - **Nothing undefined.** Out-of-bounds access, division by zero and stack exhaustion trap. Arithmetic wraps.
 - **Capabilities.** `!os`, `!hw` and `!thread` are declared, and a caller must hold every capability of its callees.
 - **Typed hardware and tensors.** sP refuses a write to a read-only register at compile time; aP traps on a mismatched matrix shape.
-- **Tested hard.** 25 suites, differential tests between the VM and the native back ends, and a stress run with
+- **Tested hard.** 30 suites, differential tests between the VM and the native back ends, and a stress run with
   millions of hostile inputs. See [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Self-hosting
@@ -168,8 +171,8 @@ bin/pc < examples/bare/hello_kernel.p > hello.bin
 qemu-system-x86_64 -kernel hello.bin
 ```
 
-[`selfhost/pc.p`](selfhost/) turns core P-Type straight into x86-64 machine code: a Linux program, or a kernel that
-builds its own page tables and enters long mode. It is 91 KB, and there is no C, assembler, linker or Python in its
+[`selfhost/pc.p`](selfhost/) turns core and compact P-Type straight into x86-64 machine code: a Linux program, or a kernel that
+builds its own page tables and enters long mode. It is 169 KB, and there is no C, assembler, linker or Python in its
 path. The Python reference toolchain produces the same compiler, byte for byte, so each checks the other.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/look/charts/progress-dark.png"><img src="docs/look/charts/progress-light.png" alt="The self-hosted compiler since 22 December, relative to C" width="100%"></picture>
@@ -179,12 +182,13 @@ path. The Python reference toolchain produces the same compiler, byte for byte, 
 | | `bin/pc`, self-hosted | `bin/p`, reference |
 |---|---|---|
 | Written in | P-Type | Python |
-| Reads | core P-Type | everything: the compact form, structs, modules and every sister |
+| Reads | core and compact P-Type, texts, floats, bulk vectors | everything: structs, modules, macros and every sister too |
 | Targets | x86-64 Linux, bare metal, NeOS programs | x86-64, AArch64, RISC-V, portable |
 | Speed of its output | 1.37× the time of C | 1.55× the time of C |
 | Used for | NeOS | development, tests, other processors |
 
-`bin/p op FILE` turns the compact form into core P-Type, so `pc` can build it. That is how the P-Type results above were made.
+Both compile the same source for the results above. The Python front end lowers structs, modules and the sisters to core
+P-Type with `bin/p op FILE`, so `pc` can build those too.
 
 ## Toolchain
 
@@ -199,7 +203,7 @@ path. The Python reference toolchain produces the same compiler, byte for byte, 
 | `bin/p tune FILE FN SPEC` | evolve per-function compiler settings against measured time |
 | `bin/p studio` | see P-Type, change it and prove the change, in the browser |
 | `bin/p explain CODE` | explain an error code and its usual fixes |
-| `bin/pc` | the self-hosted compiler (core P-Type, x86-64) |
+| `bin/pc` | the self-hosted compiler (core and compact P-Type, x86-64) |
 
 ## Documentation
 
@@ -220,7 +224,7 @@ path. The Python reference toolchain produces the same compiler, byte for byte, 
 
 ## Not yet
 
-- The self-hosted compiler reads core P-Type only. The Python toolchain handles the rest.
+- The self-hosted compiler has no structs, modules, macros or sister languages yet. The Python toolchain handles those.
 - Eight specialist extensions are planned, not built.
 - No GPU back end, heap allocator or raw pointers, and no formal proof of the verifier.
 - Not measured: how often a model writes correct P-Type the first time.

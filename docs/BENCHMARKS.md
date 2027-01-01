@@ -1,9 +1,9 @@
 # Benchmarks
 
-Six programs in nine languages, written to the same plan and checked to give **identical results**. Everything here
-comes from the files in [`bench/`](../bench) and can be run again. P-Type does not win everything, and the charts show where.
+Six programs in nine languages, written to the same plan and checked to give **identical results**, and a tenth language,
+[Rattle](#rattle), where it could be measured. Everything here comes from the files in [`bench/`](../bench) and can be run again. P-Type does not win everything, and the charts show where.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="look/charts/overview-dark.png"><img src="look/charts/overview-light.png" alt="P-Type beside eight major languages on six measures" width="100%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="look/charts/overview-dark.png"><img src="look/charts/overview-light.png" alt="P-Type beside nine other languages on six measures" width="100%"></picture>
 
 ## Speed
 
@@ -64,6 +64,25 @@ no general heap either. A program reserves buffers and divides them with `std.ar
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="look/charts/safety-dark.png"><img src="look/charts/safety-light.png" alt="What nine languages do on four mistakes" width="100%"></picture>
 
+## Rattle
+
+[Rattle](https://github.com/anthropics/rattle) is Anthropic's Rust-like language for programs with machine-checked proofs, published as a
+research preview on 17 December 2026. It is in the charts where it could be measured.
+
+| measure | Rattle |
+|---|---|
+| tokens, without proofs | 171 a task, the same as Rust: its Rust dialect takes the [Rust programs](../bench/rust/bench.rs) unchanged, and all six give the right answers ([check](../bench/rattle/check.py)) |
+| tokens, with proofs | its own 156 proved test programs hold 5.3 tokens of specification and proof for each token of code; its zlib holds 4.2 and its ray tracer 9.3 ([count](../bench/rattle/proofs.json)) |
+| run time, memory, start-up, program size, messages, mistakes | not measured |
+
+**Why not.** There is no compiler to download. Building it takes four to six hours on 12 cores and 32 GB of memory, by its own
+instructions, and the test machine has 4 cores and 16 GB. The small first compiler in its build does run here, and that is what checked the
+six programs, but its code is not optimised, so its times would be unfair to Rattle. No number is estimated.
+
+**What to keep in mind.** The two languages make a different promise. Rattle proves, before a program runs, that it keeps its contracts and
+never misuses memory, and the proofs are most of the writing. P-Type checks while it runs and stops the program. Anthropic reports a proved zlib 1.5 times as
+fast as libdeflate; that is another test than these six, so it has no bar here.
+
 ## Method
 
 - **Tasks.** FNV-1a over 64 MiB, four times; recursive fib(38); primes below 50 million; SHA-256 over 32 MiB; quicksort of
@@ -72,7 +91,7 @@ no general heap either. A program reserves buffers and divides them with `std.ar
   Absolute times differ from machine to machine; the ratios move less, but they do move.
 - **Rounds.** Interleaved, so every language meets the same load. The middle time (the median) counts, because on a shared
   machine one lucky round can be 15 % faster than the rest. The best times are in `bench/results.json` too.
-- **Compilers.** gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0 -O2; rustc 1.100.1 (20ddd0171 2026-11-25) -O; go1.27.5 linux/amd64; openjdk 21.0.13.1 2026-11-17; .NET 8.0.134 Release; Node v22.24.0; Python 3.13.18; P-Type 1.1.0, compiler commit 1841dd0.
+- **Compilers.** gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0 -O2; rustc 1.100.1 (20ddd0171 2026-11-25) -O; go1.27.5 linux/amd64; openjdk 21.0.13.1 2026-11-17; .NET 8.0.134 Release; Node v22.24.0; Python 3.13.18; P-Type 1.1.0, compiler commit 1841dd0. Today's `pc` compiles the six programs to the same bytes as that one.
 - **Memory** is the peak the kernel records for the whole process, started from a tiny launcher so nothing is inherited.
 - **Tokens** cover the timed code only, laid out by each language's usual formatter. The SHA-256 tables are left out everywhere.
 - **Fairness.** Go, JavaScript, Python and P-Type keep one repeated SHA-256 term in a variable where the others write it out, worth
@@ -84,6 +103,7 @@ sh bench/build.sh /tmp/sb                     # gcc, g++, rustc, go, javac, dotn
 python3 bench/run_shootout.py /tmp/sb         # speed, memory, start-up, size, safety (15 minutes)
 python3 tools/bench_pc_history.py             # pc since 22 December
 python3 tools/token_count.py                  # tokens
+python3 bench/rattle/check.py ../rattle       # the six programs in Rattle (needs its source, and AnTT built)
 python3 tools/errors/run.py                   # compiler output for four mistakes
 node brand/src/look/charts.mjs                # draw every chart again
 ```

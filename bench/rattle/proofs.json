@@ -1,0 +1,24 @@
+{
+ "commit": "3237c1496",
+ "test programs": {
+  "crates": 156,
+  "code": 60786,
+  "proofs": 319767,
+  "per_code_token": 5.26,
+  "median": 2.46
+ },
+ "zlib": {
+  "crates": 18,
+  "code": 67315,
+  "proofs": 282387,
+  "per_code_token": 4.2,
+  "median": 2.35
+ },
+ "ray tracer": {
+  "crates": 16,
+  "code": 44689,
+  "proofs": 416493,
+  "per_code_token": 9.32,
+  "median": 5.91
+ }
+}

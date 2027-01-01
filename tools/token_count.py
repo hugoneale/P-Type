@@ -22,6 +22,8 @@ RAW = {
     'Python': cut(p('py/bench.py'), 'def fill', '# ---- harness'),
     'P-Type': cut(p('ptype/kernels.p'), 'fn fill', '; ---- below'),
 }
+# Rattle compiles the Rust kernels unchanged in its Rust dialect (bench/rattle/check.py), so this is Rust's text. Proofs are not in it.
+RAW['Rattle'] = RAW['Rust']
 COMMENT = {'P-Type': r'[ \t]*;[^\n]*', 'Python': r'[ \t]*#[^\n]*'}
 def pipe(cmd, t):
     r = subprocess.run(cmd, input=t, capture_output=True, text=True)
@@ -36,7 +38,7 @@ def layout(lang, t):
     elif lang == 'C++': t = pipe(CF('a.cpp'), t)
     elif lang == 'Java': t = unwrap(pipe(CF('A.java'), WRAP % t))
     elif lang == 'C#': t = unwrap(pipe(CF('a.cs', 'Microsoft'), WRAP % t))
-    elif lang == 'Rust': t = pipe(['rustfmt', '--edition', '2021', '--emit', 'stdout'], t)
+    elif lang in ('Rust', 'Rattle'): t = pipe(['rustfmt', '--edition', '2021', '--emit', 'stdout'], t)
     elif lang == 'Go': t = pipe(['gofmt'], 'package p\n' + t).split('\n', 2)[2]
     elif lang == 'Python': t = pipe(['black', '-q', '-'], t)
     return re.sub(r'\n\s*\n+', '\n', t).strip() + '\n'
@@ -59,7 +61,7 @@ def split(t):
 def words():
     """a count without a model tokenizer: every name, number and symbol is one"""
     ex = lambda f: cut(p(f'../examples/{f}'), 'fn fill', '; ---- below')
-    src = {k: v for k, v in RAW.items() if k != 'P-Type'} | {'P-Type (core form)': ex('bench3.p'), 'P-Type (compact)': ex('bench_compact.p')}
+    src = {k: v for k, v in RAW.items() if k not in ('P-Type', 'Rattle')} | {'P-Type (core form)': ex('bench3.p'), 'P-Type (compact)': ex('bench_compact.p')}
     code = {k: re.sub(COMMENT.get(k.split(' (')[0], r'/\*.*?\*/|//[^\n]*'), '', v) for k, v in src.items()}
     return {k: {'tokens': len(re.findall(r'[A-Za-z_][A-Za-z_0-9.]*|0x[0-9a-fA-F]+|\d+|[^\sA-Za-z_0-9]', v)), 'lines': sum(1 for l in v.splitlines() if l.strip())} for k, v in code.items()}
 if __name__ == '__main__':

@@ -14,7 +14,7 @@ selfhost/bootstrap.sh new  # the same after a change: the new compiler becomes t
 
 ## Trust chain
 
-1. `bootstrap/pc-x86_64` (161 KB) is the seed. It is `pc.p` compiled by itself.
+1. `bootstrap/pc-x86_64` (169 KB) is the seed. It is `pc.p` compiled by itself.
 2. `pc-x86_64 < pc.p` gives back the same bytes, so the seed and the source agree
    (stage1 == stage2 == stage3).
 3. The seed is not an unexplained blob: the Python reference toolchain can run `pc.p` itself

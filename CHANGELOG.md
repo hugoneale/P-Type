@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Rattle in the charts.** Anthropic's language for proved programs (research preview, 17 December 2026) joins the overview, token and speed
+  charts. `bench/rattle/check.py` shows that it takes the six Rust programs unchanged and gets the right answers; its tokens, and the
+  tokens of its proofs (`bench/rattle/proofs.json`), are counted. It has no compiler to download and the build needs 32 GB and hours, so
+  its speed, memory and size say "not measured". The README's facts about `pc` (size, what it reads) are brought up to date.
+
 - **Texts in the language (Prism).** `say("ready\n")`, `'a'`, `static NAME "text"`, and in the `p` front end `static NAME embed "file"`.
   A text is a `buf` over its UTF-8 bytes; equal texts are stored once. The core form is `static NAME hex 68656c6c6f`, a region that
   starts with contents, understood by the VM, the binary form, native code, bare AArch64, `pca64` and `pc`. `pc` reads texts

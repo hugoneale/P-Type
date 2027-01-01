@@ -250,50 +250,90 @@ fn fx_rect x:i64 y:i64 w:i64 h:i64 rad:i64
 endfn
 
 ; signed distance from pixel centre (px,py) to the current rounded rect, in 1/16 px (negative inside)
-fn sdf px:i64 py:i64 -> i64
-  v = static FXV
-  rx = ld64 v FX_RX
-  ry = ld64 v FX_RY
-  rw = ld64 v FX_RW
-  rh = ld64 v FX_RH
-  rr = ld64 v FX_RR
-  r16 = mul rr 16
-  cx = mul rx 16
-  t = mul rw 8
-  cx = add cx t
-  cy = mul ry 16
-  t = mul rh 8
-  cy = add cy t
-  x = mul px 16
-  x = add x 8
-  x = sub x cx
-  x = call iabs x
-  y = mul py 16
-  y = add y 8
-  y = sub y cy
-  y = call iabs y
-  t = mul rw 8
-  t = sub t r16
-  qx = sub x t
-  t = mul rh 8
-  t = sub t r16
-  qy = sub y t
-  d = 0
-  if gt qx 0
-    if gt qy 0
-      a = mul qx qx
-      b = mul qy qy
+; the distance from the middle of a round corner to the middle of the pixel m to the side and n down, in 1/16 px: it is the same for
+; every box, so the roots are taken once. 96 x 96, 16 bits each
+static FXSDT 18432
+fn fx_sdt
+  t = static FXSDT
+  for n 0 96
+    y = mul n 16
+    y = add y 8
+    y = mul y y
+    row = mul n 96
+    for m 0 96
+      x = mul m 16
+      x = add x 8
+      x = mul x x
+      x = add x y
+      x = call isqrt x
+      i = add row m
+      st16 t i x
+    end
+  end
+endfn
+; the distance for m and n pixels beyond the middle of the nearest corner (negative: before it, where the edge is straight)
+fn fx_sdmn m:i64 n:i64 r16:i64 -> i64
+  a = or m n
+  if ult a 96
+    t = static FXSDT
+    d = ld16 t 0
+    if eq d 0
+      call fx_sdt
+    end
+    a = mul n 96
+    a = add a m
+    d = ld16 t a
+    d = sub d r16
+    ret d
+  end
+  if ge m 0
+    if ge n 0
+      a = mul m 16
+      a = add a 8
+      a = mul a a
+      b = mul n 16
+      b = add b 8
+      b = mul b b
       a = add a b
       d = call isqrt a
       d = sub d r16
       ret d
     end
   end
-  d = qx
-  if gt qy d
-    d = qy
+  d = m
+  if gt n d
+    d = n
   end
+  d = mul d 16
+  d = add d 8
   d = sub d r16
+  ret d
+endfn
+fn sdf px:i64 py:i64 -> i64
+  v = static FXV
+  rr = ld64 v FX_RR
+  rx = ld64 v FX_RX
+  rw = ld64 v FX_RW
+  m = sub px rx
+  n = sub m rw
+  n = add n rr
+  m = sub rr m
+  m = sub m 1
+  if gt n m
+    m = n
+  end
+  ry = ld64 v FX_RY
+  rh = ld64 v FX_RH
+  n = sub py ry
+  t = sub n rh
+  t = add t rr
+  n = sub rr n
+  n = sub n 1
+  if gt t n
+    n = t
+  end
+  r16 = mul rr 16
+  d = call fx_sdmn m n r16
   ret d
 endfn
 
@@ -305,34 +345,164 @@ fn cover d:i64 -> i64
   ret c
 endfn
 
+; n pixels from pixel i on, all with colour col at opacity a (0..256). Two at a time: each channel has 16 bits to itself, so the
+; products cannot carry into a neighbour, and the result is mix's to the bit
+fn fx_blend fb:buf i:i64 n:i64 col:i64 a:i64
+  if le n 0
+    ret
+  end
+  if le a 0
+    ret
+  end
+  e = add i n
+  t = and i 1
+  if ne t 0
+    p = ld32 fb i
+    p = call mix p col a
+    st32 fb i p
+    i = add i 1
+  end
+  na = sub 256 a
+  rb = and col 0xff00ff
+  t = shl rb 32
+  rb = or rb t
+  rb = mul rb a
+  g = shr col 8
+  g = and g 255
+  t = shl g 32
+  g = or g t
+  g = mul g a
+  i2 = shr i 1
+  e2 = shr e 1
+  if ge a 256
+    rb = shr rb 8
+    rb = or rb g
+    for k i2 e2
+      st64 fb k rb
+    end
+  else
+    for k i2 e2
+      p = ld64 fb k
+      q = and p 0x00ff00ff00ff00ff
+      q = mul q na
+      q = add q rb
+      q = shr q 8
+      q = and q 0x00ff00ff00ff00ff
+      p = shr p 8
+      p = and p 0x000000ff000000ff
+      p = mul p na
+      p = add p g
+      p = and p 0x0000ff000000ff00
+      p = or p q
+      st64 fb k p
+    end
+  end
+  t = and e 1
+  if ne t 0
+    if ge e i
+      e = sub e 1
+      if ge e i
+        p = ld32 fb e
+        p = call mix p col a
+        st32 fb e p
+      end
+    end
+  end
+endfn
+
+; the pixels of row y where a corner of the current rect is, n rows beyond its middle; span = last + 1 << 16 | first,
+; ca = opacity << 24 | colour
+fn fx_arc fb:buf y:i64 n:i64 span:i64 ca:i64
+  v = static FXV
+  t = ld64 v FX_W
+  y = mul y t
+  t = ld64 v FX_RR
+  r16 = mul t 16
+  l = ld64 v FX_RX
+  r = ld64 v FX_RW
+  r = add r l
+  r = sub r t
+  l = add l t
+  l = sub l 1
+  col = and ca 0xffffff
+  ca = shr ca 24
+  xa = and span 65535
+  span = shr span 16
+  for x xa span
+    m = sub l x
+    t = sub x r
+    if gt t m
+      m = t
+    end
+    t = call fx_sdmn m n r16
+    t = call cover t
+    if gt t 0
+      t = mul t ca
+      t = shr t 8
+      m = add y x
+      p = ld32 fb m
+      p = call mix p col t
+      st32 fb m p
+    end
+  end
+endfn
+
 ; solid rounded rect, colour col at opacity a (0..256)
 fn fx_fill fb:buf col:i64 a:i64
   v = static FXV
   W = ld64 v FX_W
-  H = ld64 v FX_H
   rx = ld64 v FX_RX
-  ry = ld64 v FX_RY
-  rw = ld64 v FX_RW
-  rh = ld64 v FX_RH
   x0 = call clamp rx 0 W
-  y0 = call clamp ry 0 H
-  x1 = add rx rw
-  x1 = call clamp x1 0 W
-  y1 = add ry rh
-  y1 = call clamp y1 0 H
+  rw = ld64 v FX_RW
+  t = add rx rw
+  x1 = call clamp t 0 W
+  rr = ld64 v FX_RR
+  ; between the corners a row has one strength
+  t = sub t rr
+  lo = add rx rr
+  lo = call clamp lo x0 x1
+  hi = call clamp t lo x1
+  ry = ld64 v FX_RY
+  rh = ld64 v FX_RH
+  t = ld64 v FX_H
+  y0 = call clamp ry 0 t
+  n = add ry rh
+  y1 = call clamp n 0 t
+  ca = shl a 24
+  col = and col 0xffffff
+  ca = or ca col
   for y y0 y1
-    row = mul y W
-    for x x0 x1
-      d = call sdf x y
-      c = call cover d
-      if gt c 0
-        c = mul c a
-        c = shr c 8
-        i = add row x
-        p = ld32 fb i
-        p = call mix p col c
-        st32 fb i p
-      end
+    i = mul y W
+    n = sub y ry
+    t = sub n rh
+    t = add t rr
+    n = sub rr n
+    n = sub n 1
+    if gt t n
+      n = t
+    end
+    if lt n 0
+      ; the sides are straight here
+      i = add i x0
+      t = sub x1 x0
+      call fx_blend fb i t col a
+    else
+      t = shl lo 16
+      t = or t x0
+      call fx_arc fb y n t ca
+      t = shl x1 16
+      t = or t hi
+      call fx_arc fb y n t ca
+      i = add i lo
+      t = mul n 16
+      t = add t 8
+      n = mul rr 16
+      t = sub t n
+      n = call cover t
+      n = mul n a
+      n = shr n 8
+      t = sub hi lo
+      call fx_blend fb i t col n
     end
   end
 endfn

@@ -465,6 +465,7 @@ fn skipud c:i64
     p = call jccnear c
     l = static TRP
     st64 l n p
+    call ln_trap n
     n = add n 1
     call vset VNTRP n
   end
@@ -477,6 +478,7 @@ fn traps
     p = ld64 l j
     h = call here
     call patch p h
+    call ln_trapat j
     call ud2
   end
   call vset VNTRP 0

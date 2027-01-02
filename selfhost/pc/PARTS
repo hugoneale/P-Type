@@ -11,6 +11,7 @@ report.p          `die`: the message and the line it is about
 tokens.p          the words of a core line
 names.p           constants, functions, statics, capabilities and local names: looking them up
 emit.p            writing machine code: moves, jumps, slots, constants
+lines.p           `map N lines`: which line of the source each place in the program comes from
 blocks.p          if, else, loop, while, for, and the jumps out of them
 decls.p           pass 1: signatures, constants, statics
 functions.p       pass 2: the start of a function

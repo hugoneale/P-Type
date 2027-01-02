@@ -166,6 +166,7 @@ fn beginfn !os
   call vset VCURFN fi
   h = call here
   call fset fi 2 h
+  call ln_here
   call vset VNDEAD 0
   fk = call fget fi 8
   call prescan

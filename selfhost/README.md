@@ -140,7 +140,7 @@ writes them into `pc.p` and into this table.
 | 84 | the file ends inside a function: an endfn is missing |
 | 85 | target needs one word: bare or user |
 | 86 | target must come before every function and static |
-| 87 | map needs one number from 3 to 9 |
+| 87 | map needs one number from 3 to 9, and may have the word lines behind it |
 | 90 | there is no function main |
 | 91 | main takes nothing and gives an i64 |
 | 92 | a function is called but was never written |

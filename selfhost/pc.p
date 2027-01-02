@@ -134,6 +134,7 @@ const K_AXCHG 0x6768637861
 const K_ACAS 0x73616361
 const K_USER 0x72657375
 const K_MAP 0x70616d
+const K_LINES 0x73656e696c
 const K_HEX 0x786568
 ; ---------------------------------------------------------------- layout
 const CODEVA 0x400000
@@ -3197,11 +3198,16 @@ fn errtext e:i64 !os
     call errw 0x63
   end
   if eq e 87
-    ; map needs one number from 3 to 9
+    ; map needs one number from 3 to 9, and may have the word lines behind it
     call errw 0x6465656e2070616d
     call errw 0x756e20656e6f2073
     call errw 0x6f7266207265626d
     call errw 0x39206f742033206d
+    call errw 0x616d20646e61202c
+    call errw 0x7420657661682079
+    call errw 0x2064726f77206568
+    call errw 0x65622073656e696c
+    call errw 0x746920646e6968
   end
   if eq e 90
     ; there is no function main
@@ -3431,14 +3437,7 @@ fn die e:i64 !os
   call outn e
   ln = call vget VLINE
   ; after the compact form was lowered a line of SRC is not a line of the input: LMAP knows which it came from
-  low = call vget VLOW
-  if ne low 0
-    if ne ln 0
-      m = static LMAP
-      k = sub ln 1
-      ln = ld32 m k
-    end
-  end
+  ln = call srcline ln
   if uge e 90
     if ule e 94
       ln = 0
@@ -4423,6 +4422,7 @@ fn skipud c:i64
     p = call jccnear c
     l = static TRP
     st64 l n p
+    call ln_trap n
     n = add n 1
     call vset VNTRP n
   end
@@ -4435,6 +4435,7 @@ fn traps
     p = ld64 l j
     h = call here
     call patch p h
+    call ln_trapat j
     call ud2
   end
   call vset VNTRP 0
@@ -4455,6 +4456,126 @@ fn ud2
   call e1 11
 endfn
 
+; `map N lines`: which line of the source each place in the program comes from. Nothing here runs without the word `lines`, and the
+; program is the same bytes with it. LNS holds pairs of 32-bit numbers by rising place: where in the program, the line of the input
+static LNS 4194304
+static TRL 65536
+const VMAPL 83
+const VNLNS 84
+
+; a line of SRC as the line of the input: after the compact form was lowered LMAP knows which it came from
+fn srcline ln:i64 -> i64
+  low = vget(VLOW)
+  if low != 0
+    if ln != 0
+      m = static LMAP
+      ln = m.u32[ln - 1]
+    end
+  end
+  ret ln
+endfn
+
+; what is written from here on belongs to line ln of the input
+fn ln_put ln:i64
+  on = vget(VMAPL)
+  if on == 0
+    ret
+  end
+  t = static LNS
+  h = here()
+  n = vget(VNLNS)
+  ; code that was taken back takes its lines with it
+  while n > 0
+    if t.u32[n * 2 - 2] < h break
+    n -= 1
+  end
+  same = 0
+  if n > 0
+    if t.u32[n * 2 - 1] == ln
+      same = 1
+    end
+  end
+  if same == 0
+    if n < 524288
+      t.u32[n * 2] = h
+      t.u32[n * 2 + 1] = ln
+      n += 1
+    end
+  end
+  vset(VNLNS, n)
+endfn
+
+fn ln_here
+  on = vget(VMAPL)
+  if on != 0
+    l = vget(VLINE)
+    ln_put(srcline(l))
+  end
+endfn
+
+; the check whose ud2 will be number n behind the function belongs to this line
+fn ln_trap n:i64
+  on = vget(VMAPL)
+  if on != 0
+    t = static TRL
+    l = vget(VLINE)
+    t.u32[n] = srcline(l)
+  end
+endfn
+
+; that ud2 is written next
+fn ln_trapat n:i64
+  on = vget(VMAPL)
+  if on != 0
+    t = static TRL
+    ln_put(t.u32[n])
+  end
+endfn
+
+; v as n hex digits at place p of the map's buffer; the place behind them
+fn hexat p:i64 v:i64 n:i64 -> i64
+  b = static MAPB
+  for d 0 n
+    c = (v >> ((n - 1 - d) * 4)) & 15
+    if c < 10
+      c += 48
+    else
+      c += 87
+    end
+    b[p] = c
+    p += 1
+  end
+  ret p
+endfn
+
+; after the functions: one line for each place, its address, a space, a colon and the line in hex
+fn writelines !os
+  on = vget(VMAPL)
+  if on == 0
+    ret
+  end
+  t = static LNS
+  b = static MAPB
+  cb = vget(VCBASE)
+  k = vget(VNLNS)
+  n = 0
+  for j 0 k
+    n = hexat(n, cb + t.u32[j * 2], 16)
+    b[n] = 32
+    b[n + 1] = 58
+    n = hexat(n + 2, t.u32[j * 2 + 1], 6)
+    b[n] = 10
+    n += 1
+    if n u> 60000
+      n = mapflush(n)
+      fd = vget(VMAPFD)
+      if fd == 0
+        ret
+      end
+    end
+  end
+  n = mapflush(n)
+endfn
 ; ---------------------------------------------------------------- blocks: [kind, nloc, a, b, c, body, 3 tokens]  kinds 1 if 2 else 3 loop 4 for
 fn bget j:i64 f_:i64 -> i64
   l = static BLK
@@ -5156,6 +5277,7 @@ fn beginfn !os
   call vset VCURFN fi
   h = call here
   call fset fi 2 h
+  call ln_here
   call vset VNDEAD 0
   fk = call fget fi 8
   call prescan
@@ -6795,6 +6917,7 @@ fn inline i:i64 fi:i64 asg:i64 !os
     if eq v K_ENDFN
       break
     end
+    call ln_here
     call stmt
   end
   ; the last `ret` needs no jump
@@ -6817,6 +6940,7 @@ fn inline i:i64 fi:i64 asg:i64 !os
   end
   call vset VNLOC nl
   call vset VNSLOT ns
+  call ln_here
 endfn
 
 ; the cells an inline call puts back
@@ -10050,12 +10174,20 @@ fn target1 !os
 endfn
 
 ; `map N` at the top level: when the program is compiled, write one line for each function, its address as 16 hex digits and its
-; name, to file descriptor N (3 to 9). The build opens it (`pc < in.p > out 3> out.map`); with nothing open there the map is
+; name, to file descriptor N (3 to 9). `map N lines` adds which line of the input each place comes from (lines.p). The build opens it (`pc < in.p > out 3> out.map`); with nothing open there the map is
 ; simply not written. The compiled program is byte for byte the same with and without the line.
 fn map1 !os
   nt = call vget VNTOK
-  if ne nt 2
-    call die 87
+  if eq nt 3
+    v = call tv 2
+    if ne v K_LINES
+      call die 87
+    end
+    call vset VMAPL 1
+  else
+    if ne nt 2
+      call die 87
+    end
   end
   ok = call isnum 1
   if eq ok 0
@@ -10141,6 +10273,7 @@ fn writemap !os
     end
   end
   n = call mapflush n
+  call writelines
 endfn
 
 fn pass1 !os
@@ -10235,6 +10368,7 @@ fn pass2 !os
       if eq inf 0
         call die 83
       end
+      call ln_here
       call stmt
     end
   end

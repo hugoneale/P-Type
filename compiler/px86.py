@@ -951,7 +951,7 @@ class FnGen:
                 if v[0] == 'i' and (w < 64 or i32(s64(v[1]))):
                     # a constant goes straight into memory (mov byte [base+ix], imm): no register, no extra mov
                     imm = {8: struct.pack('<B', v[1] & 0xFF), 16: struct.pack('<H', v[1] & 0xFFFF),
-                           32: struct.pack('<I', v[1] & 0xFFFFFFFF), 64: struct.pack('<i', s64(v[1]))}[w]
+                           32: struct.pack('<I', v[1] & 0xFFFFFFFF), 64: b''}[w] or struct.pack('<i', s64(v[1]))
                     self.mem(b'\xC6' if w == 8 else b'\xC7', 0, self.R(bs), ix, w // 8, pre=b'\x66' if w == 16 else b'',
                              w64=1 if w == 64 else 0)
                     self.c += imm

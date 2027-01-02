@@ -277,8 +277,7 @@ fn inline i:i64 fi:i64 asg:i64 !os
   call vset VRETAT -1
   x = call vget VNBLK
   call vset VBLK0 x
-  x = call fget fi 11
-  call vset VPOS x
+  call gobody fi
   loop
     ok = call nextline
     if eq ok 0

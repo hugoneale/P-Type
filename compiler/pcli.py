@@ -277,6 +277,17 @@ def fmt(text):
         if k in FMT_OPEN and not (k in ('struct', 'enum') and t.split()[-1] == 'end'): d += 1
     return '\n'.join(out) + '\n'
 
+def note_lines(folder, path, text):
+    """P_LINES=FOLDER p op FILE: where each line of the result came from, kept beside the build for tools that name the line of a crash.
+    One file for each source, its path with / as %: `=path` when the source changes, then for each line its number there, a space, the line"""
+    os.makedirs(folder, exist_ok=True)
+    out, was = [], None
+    for l, o in zip(str(text).splitlines(), text.origins):
+        f = os.path.relpath(o[0]) if o[0] else path
+        if f != was: out.append('=' + f); was = f
+        out.append('%d %s' % (o[1], l))
+    open(os.path.join(folder, os.path.relpath(path).replace('/', '%')), 'w').write('\n'.join(out) + '\n')
+
 def main(argv):
     if not argv or argv[0] in ('-h', '--help', 'help'):
         print(__doc__); return 0
@@ -309,6 +320,7 @@ def main(argv):
         o = rest[rest.index('-o') + 1] if '-o' in rest else None
         if o: open(o, 'w').write(str(text))
         else: sys.stdout.write(str(text))
+        if os.environ.get('P_LINES'): note_lines(os.environ['P_LINES'], rest[0], text)
         return 0
     if cmd == 'raise':    # p raise FILE [-o OUT] : core P-Type to the compact form (compiler/praise.py); tools/raise_check.py proves it
         import praise

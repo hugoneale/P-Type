@@ -3773,6 +3773,15 @@ fn fset j:i64 f_:i64 x:i64
   st64 f b x
 endfn
 
+; the next line read is the first of function fi's body
+fn gobody fi:i64
+  x = call fget fi 11
+  ln = shr x 32
+  call vset VLINE ln
+  x = and x 0xffffffff
+  call vset VPOS x
+endfn
+
 fn findsta i:i64 -> i64
   c = static STA
   a = call tstart i
@@ -4458,7 +4467,7 @@ endfn
 
 ; `map N lines`: which line of the source each place in the program comes from. Nothing here runs without the word `lines`, and the
 ; program is the same bytes with it. LNS holds pairs of 32-bit numbers by rising place: where in the program, the line of the input
-static LNS 4194304
+static LNS 8388608
 static TRL 65536
 const VMAPL 83
 const VNLNS 84
@@ -4496,7 +4505,7 @@ fn ln_put ln:i64
     end
   end
   if same == 0
-    if n < 524288
+    if n < len(t) / 8
       t.u32[n * 2] = h
       t.u32[n * 2 + 1] = ln
       n += 1
@@ -5012,7 +5021,11 @@ fn sig1 !os
   call fset k 7 sl
   call fset k 9 0
   call fset k 10 0
+  ; where the body begins, and the number of the line before it
   x = call vget VPOS
+  ln = call vget VLINE
+  ln = shl ln 32
+  x = or x ln
   call fset k 11 x
   k = add k 1
   call vset VNFN k
@@ -5815,8 +5828,7 @@ fn scaninline i:i64 fi:i64 w:i64 !os
   x = add lv 1
   call vset VLVL x
   call vset VCI new
-  x = call fget fi 11
-  call vset VPOS x
+  call gobody fi
   call scanbody
   call vset VPOS ps
   call vset VLINE ln
@@ -6902,8 +6914,7 @@ fn inline i:i64 fi:i64 asg:i64 !os
   call vset VRETAT -1
   x = call vget VNBLK
   call vset VBLK0 x
-  x = call fget fi 11
-  call vset VPOS x
+  call gobody fi
   loop
     ok = call nextline
     if eq ok 0

@@ -450,6 +450,49 @@ for bad, what in (('map 2\n', 'a descriptor below 3'), ('map 10\n', 'a descripto
     rcb, _, errb = compile_with(SEED, bad + 'fn main -> i64\n  ret 0\nendfn\n')
     check(rcb == 1 and errb.startswith('pc: error 87'), 'map: %s is error 87 (%r)' % (what, errb))
 
+# 4c. `map N lines`: the line each place comes from. Programs that stop at a check are run under ptrace, and the address the processor
+# stops at has to belong to the line with the mistake: in a loop, in a function compiled in place, in a call's argument, in the compact form
+import ctypes
+libc = ctypes.CDLL(None, use_errno=True)
+libc.ptrace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]; libc.ptrace.restype = ctypes.c_long
+def stops_at(elf):
+    """run the program; the address it gets SIGILL at"""
+    with tempfile.TemporaryDirectory() as td:
+        exe = os.path.join(td, 'x'); open(exe, 'wb').write(elf); os.chmod(exe, 0o755)
+        pid = os.fork()
+        if pid == 0:
+            libc.ptrace(0, 0, None, None); os.execv(exe, [exe])
+        os.waitpid(pid, 0); libc.ptrace(7, pid, None, None); _, st = os.waitpid(pid, 0)
+        regs = (ctypes.c_ulonglong * 27)()
+        if os.WIFSTOPPED(st): libc.ptrace(12, pid, None, ctypes.cast(regs, ctypes.c_void_p)); os.kill(pid, 9); os.waitpid(pid, 0); return regs[16]
+def line_table(src):
+    with tempfile.TemporaryDirectory() as td:
+        mp = os.path.join(td, 'm')
+        r = subprocess.run(['sh', '-c', 'exec "$0" 3> "$1"', SEED, mp], input=src.encode(), capture_output=True)
+        t = [l.split(' :') for l in open(mp).read().split('\n') if ' :' in l]
+    return r.returncode, r.stdout, [(int(a, 16), int(n, 16)) for a, n in t]
+LINES = {
+    'a loop': 'fn main -> i64\n  b = static B\n  s = 0\n  for i 0 9\n    s = add s 1\n    x = ld8 b i     ; HERE\n    s = add s x\n  end\n  ret s\nendfn\nstatic B 8\n',
+    'a function compiled in place': 'static B 8\nfn get i:i64 -> i64\n  b = static B\n  r = ld8 b i      ; HERE\n  ret r\nendfn\nfn main -> i64\n  a = 7\n  r = call get a\n  a = add a 1\n  q = call get a\n  r = add r q\n  ret r\nendfn\n',
+    'the second of two checks alike': 'fn main -> i64\n  a = 3\n  b = 0\n  for i 0 2\n    a = add a b\n  end\n  c = udiv a a\n  d = udiv a b     ; HERE\n  e = add c d\n  ret e\nendfn\n',
+    'the compact form': 'static B 8\n\nfn sum n:i64 -> i64\n  b = static B\n  s = 0\n  i = 0\n  while i < n\n    s += i * 2\n    s = (s + 3) * 2 + b[i + 1]   ; HERE\n    i += 1\n  end\n  ret s\nendfn\n\nfn main -> i64\n  ret sum(20)\nendfn\n'}
+for what, src in LINES.items():
+    want = [i + 1 for i, l in enumerate(src.split('\n')) if 'HERE' in l][0]
+    rcl, elf, t = line_table(src + 'map 3 lines\n')
+    rip = stops_at(elf)
+    got = [n for a, n in t if rip and a <= rip][-1:]
+    check(rcl == 0 and got == [want], 'map lines, %s: it stops at line %d, the table says %r' % (what, want, got))
+    check(elf == compile_with(SEED, src)[1] and all(a < b for (a, _), (b, _) in zip(t, t[1:])), 'map lines, %s: the program is the same bytes, and the places rise' % what)
+rcb, _, errb = compile_with(SEED, 'map 3 line\nfn main -> i64\n  ret 0\nendfn\n')
+check(rcb == 1 and errb.startswith('pc: error 87'), 'map: a word that is not `lines` is error 87 (%r)' % errb)
+# `p op` with P_LINES: which line of the file each line it writes came from
+with tempfile.TemporaryDirectory() as td:
+    src = LINES['the compact form']; open(os.path.join(td, 'a.p'), 'w').write(src)
+    r = subprocess.run([sys.executable, os.path.join(ROOT, 'bin', 'p'), 'op', 'a.p'], cwd=td, env={**os.environ, 'P_LINES': 'n'}, capture_output=True, text=True)
+    noted = open(os.path.join(td, 'n', 'a.p')).read().split('\n')[:-1]
+    check(noted[0] == '=a.p' and [l.partition(' ')[2] for l in noted[1:]] == r.stdout.split('\n')[:-1]
+          and {l.split(' ')[0] for l in noted if 'ld8' in l} == {'9'}, 'p op notes the line of every line it writes (P_LINES)')
+
 # 5. a bare-metal kernel: multiboot, its own switch to long mode, VGA text, port I/O, then QEMU power-off with the result
 import shutil
 booted = 'skipped (no qemu-system-x86_64)'

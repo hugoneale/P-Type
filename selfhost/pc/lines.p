@@ -1,6 +1,6 @@
 ; `map N lines`: which line of the source each place in the program comes from. Nothing here runs without the word `lines`, and the
 ; program is the same bytes with it. LNS holds pairs of 32-bit numbers by rising place: where in the program, the line of the input
-static LNS 4194304
+static LNS 8388608
 static TRL 65536
 const VMAPL 83
 const VNLNS 84
@@ -38,7 +38,7 @@ fn ln_put ln:i64
     end
   end
   if same == 0
-    if n < 524288
+    if n < len(t) / 8
       t.u32[n * 2] = h
       t.u32[n * 2 + 1] = ln
       n += 1

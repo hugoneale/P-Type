@@ -277,8 +277,7 @@ fn inline i:i64 fi:i64 asg:i64 !os
   call vset VRETAT -1
   x = call vget VNBLK
   call vset VBLK0 x
-  x = call fget fi 11
-  call vset VPOS x
+  call gobody fi
   loop
     ok = call nextline
     if eq ok 0
@@ -292,6 +291,7 @@ fn inline i:i64 fi:i64 asg:i64 !os
     if eq v K_ENDFN
       break
     end
+    call ln_here
     call stmt
   end
   ; the last `ret` needs no jump
@@ -314,6 +314,7 @@ fn inline i:i64 fi:i64 asg:i64 !os
   end
   call vset VNLOC nl
   call vset VNSLOT ns
+  call ln_here
 endfn
 
 ; the cells an inline call puts back

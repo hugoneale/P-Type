@@ -140,7 +140,7 @@ writes them into `pc.p` and into this table.
 | 84 | the file ends inside a function: an endfn is missing |
 | 85 | target needs one word: bare or user |
 | 86 | target must come before every function and static |
-| 87 | map needs one number from 3 to 9 |
+| 87 | map needs one number from 3 to 9, and may have the word lines behind it |
 | 90 | there is no function main |
 | 91 | main takes nothing and gives an i64 |
 | 92 | a function is called but was never written |
@@ -225,7 +225,14 @@ bootstrap/pc-x86_64 < kernel.p > kernel.bin 3> kernel.map
 
 The program is the same bytes with and without the line, and when nothing is open at N the map is simply not written. NeOS
 uses it to turn the addresses of a crash into function names. A function that was compiled in place in every caller still has
-its own copy and its own line. Anything but a single number from 3 to 9 after `map` is error 87.
+its own copy and its own line. Anything but a single number from 3 to 9 after `map`, and the word `lines`, is error 87.
+
+`map N lines` also says which line of the input each place in the program comes from: after the functions, by rising address, an
+address as 16 hex digits, a space, a colon and the line as 6 hex digits. A place is good for all bytes up to the next one. Every check
+that can stop a program has an end of its own behind its function, and that has the line of the check, so the address of a stop
+names one line; for a return address look up the byte before it. The bytes of a function compiled in place have the lines of that
+function. The program is still the same bytes. To get from a line of a joined and lowered source back to the file somebody wrote, set
+`P_LINES=FOLDER` for `p op`: it notes there which line each line of its output came from. NeOS puts both together in `tools/mklines.py`.
 
 ## What it does not do yet (honest list)
 

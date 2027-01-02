@@ -69,6 +69,15 @@ fn fset j:i64 f_:i64 x:i64
   st64 f b x
 endfn
 
+; the next line read is the first of function fi's body
+fn gobody fi:i64
+  x = call fget fi 11
+  ln = shr x 32
+  call vset VLINE ln
+  x = and x 0xffffffff
+  call vset VPOS x
+endfn
+
 fn findsta i:i64 -> i64
   c = static STA
   a = call tstart i

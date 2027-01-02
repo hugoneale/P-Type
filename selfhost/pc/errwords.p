@@ -538,11 +538,16 @@ fn errtext e:i64 !os
     call errw 0x63
   end
   if eq e 87
-    ; map needs one number from 3 to 9
+    ; map needs one number from 3 to 9, and may have the word lines behind it
     call errw 0x6465656e2070616d
     call errw 0x756e20656e6f2073
     call errw 0x6f7266207265626d
     call errw 0x39206f742033206d
+    call errw 0x616d20646e61202c
+    call errw 0x7420657661682079
+    call errw 0x2064726f77206568
+    call errw 0x65622073656e696c
+    call errw 0x746920646e6968
   end
   if eq e 90
     ; there is no function main

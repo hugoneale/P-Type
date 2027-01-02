@@ -201,7 +201,11 @@ fn sig1 !os
   call fset k 7 sl
   call fset k 9 0
   call fset k 10 0
+  ; where the body begins, and the number of the line before it
   x = call vget VPOS
+  ln = call vget VLINE
+  ln = shl ln 32
+  x = or x ln
   call fset k 11 x
   k = add k 1
   call vset VNFN k

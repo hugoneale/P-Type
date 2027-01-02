@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A stop names its line (Prism 2).** `map N lines` makes `pc` write which line of the source each place in the program comes from, every
+  run-time check on its own, beside the program and without changing a byte of it. `p op` with `P_LINES=FOLDER` notes where the lines it
+  writes came from. `tests/test_selfhost.py` stops programs under ptrace and compares the line with the mistake.
+
 - **Rattle in the charts.** Anthropic's language for proved programs (research preview, 17 December 2026) joins the overview, token and speed
   charts. `bench/rattle/check.py` shows that it takes the six Rust programs unchanged and gets the right answers; its tokens, and the
   tokens of its proofs (`bench/rattle/proofs.json`), are counted. It has no compiler to download and the build needs 32 GB and hours, so

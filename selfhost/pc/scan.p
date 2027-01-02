@@ -384,8 +384,7 @@ fn scaninline i:i64 fi:i64 w:i64 !os
   x = add lv 1
   call vset VLVL x
   call vset VCI new
-  x = call fget fi 11
-  call vset VPOS x
+  call gobody fi
   call scanbody
   call vset VPOS ps
   call vset VLINE ln

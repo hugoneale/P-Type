@@ -102,12 +102,20 @@ fn target1 !os
 endfn
 
 ; `map N` at the top level: when the program is compiled, write one line for each function, its address as 16 hex digits and its
-; name, to file descriptor N (3 to 9). The build opens it (`pc < in.p > out 3> out.map`); with nothing open there the map is
+; name, to file descriptor N (3 to 9). `map N lines` adds which line of the input each place comes from (lines.p). The build opens it (`pc < in.p > out 3> out.map`); with nothing open there the map is
 ; simply not written. The compiled program is byte for byte the same with and without the line.
 fn map1 !os
   nt = call vget VNTOK
-  if ne nt 2
-    call die 87
+  if eq nt 3
+    v = call tv 2
+    if ne v K_LINES
+      call die 87
+    end
+    call vset VMAPL 1
+  else
+    if ne nt 2
+      call die 87
+    end
   end
   ok = call isnum 1
   if eq ok 0
@@ -193,6 +201,7 @@ fn writemap !os
     end
   end
   n = call mapflush n
+  call writelines
 endfn
 
 fn pass1 !os
@@ -287,6 +296,7 @@ fn pass2 !os
       if eq inf 0
         call die 83
       end
+      call ln_here
       call stmt
     end
   end

@@ -134,6 +134,7 @@ const K_AXCHG 0x6768637861
 const K_ACAS 0x73616361
 const K_USER 0x72657375
 const K_MAP 0x70616d
+const K_LINES 0x73656e696c
 const K_HEX 0x786568
 ; ---------------------------------------------------------------- layout
 const CODEVA 0x400000

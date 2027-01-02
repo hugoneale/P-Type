@@ -51,14 +51,7 @@ fn die e:i64 !os
   call outn e
   ln = call vget VLINE
   ; after the compact form was lowered a line of SRC is not a line of the input: LMAP knows which it came from
-  low = call vget VLOW
-  if ne low 0
-    if ne ln 0
-      m = static LMAP
-      k = sub ln 1
-      ln = ld32 m k
-    end
-  end
+  ln = call srcline ln
   if uge e 90
     if ule e 94
       ln = 0
